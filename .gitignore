@@ -15,3 +15,8 @@
 local.properties
 moodband_functional_baseline_prd.md
 plan.md
+
+# Keystores & signing keys
+*.jks
+*.keystore
+!app/debug.keystore
