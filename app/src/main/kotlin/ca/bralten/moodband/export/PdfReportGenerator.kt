@@ -1,0 +1,386 @@
+package ca.bralten.moodband.export
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import androidx.core.content.FileProvider
+import androidx.core.graphics.toColorInt
+import androidx.core.graphics.withTranslation
+import ca.bralten.moodband.domain.analytics.AnalyticsCalculator
+import ca.bralten.moodband.domain.model.DailyLog
+import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.PdfExportRange
+import ca.bralten.moodband.ui.charts.renderMoodbandChartsBitmap
+import java.io.File
+import java.io.FileOutputStream
+import java.time.Clock
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+data class GeneratedPdfResult(
+    val file: File,
+    val contentUri: Uri,
+    val pageCount: Int,
+)
+
+class PdfReportGenerator(
+    private val context: Context,
+    private val clock: Clock = Clock.systemDefaultZone(),
+) {
+    companion object {
+        private const val PAGE_WIDTH = 612
+        private const val PAGE_HEIGHT = 792
+        private const val MARGIN = 34f
+        private const val CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN
+        private const val FOOTER_Y = PAGE_HEIGHT - 22f
+        private const val TABLE_BOTTOM_LIMIT = PAGE_HEIGHT - 40f
+
+        private fun dateFormatter(): DateTimeFormatter =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", Locale.getDefault())
+
+        private fun generatedFormatter(): DateTimeFormatter =
+            DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
+
+        private fun monthTitleFormatter(): DateTimeFormatter =
+            DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
+    }
+
+    suspend fun generateReport(
+        range: PdfExportRange,
+        entries: List<DailyLog>,
+        includeSleep: Boolean,
+    ): GeneratedPdfResult = withContext(Dispatchers.IO) {
+        val sortedEntries = entries.sortedBy { it.date }
+        val summary = AnalyticsCalculator.summarize(sortedEntries)
+        val chartPoints = AnalyticsCalculator.toChartPoints(sortedEntries)
+
+        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val slug = when (range) {
+            is PdfExportRange.Monthly -> range.yearMonth.toString()
+            is PdfExportRange.Yearly -> range.year.toString()
+            PdfExportRange.AllTime -> "all_time"
+        }
+        val outputFile = File(exportDir, "moodband_report_$slug.pdf")
+
+        val document = PdfDocument()
+        try {
+            val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = "#184E59".toColorInt()
+                textSize = 18f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val subtitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = "#4A5559".toColorInt()
+                textSize = 10f
+            }
+            val sectionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = "#181C1E".toColorInt()
+                textSize = 12f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = "#202426".toColorInt()
+                textSize = 8.5f
+            }
+            val headerCellPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 8.5f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = "#CBD5D8".toColorInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 0.8f
+            }
+            val headerBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = "#1F5E6B".toColorInt()
+                style = Paint.Style.FILL
+            }
+            val altRowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = "#F4F8F9".toColorInt()
+                style = Paint.Style.FILL
+            }
+            val summaryBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = "#F0F6F7".toColorInt()
+                style = Paint.Style.FILL
+            }
+
+            val locale = Locale.getDefault()
+            var pageNumber = 1
+            var page = document.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create())
+            var canvas = page.canvas
+
+            val rangeLabel = when (range) {
+                is PdfExportRange.Monthly -> range.yearMonth.format(monthTitleFormatter())
+                is PdfExportRange.Yearly -> "Year ${range.year}"
+                PdfExportRange.AllTime -> "All Time (Forever)"
+            }
+            var cursorY = MARGIN + 14f
+            canvas.drawText("Moodband Clinical Report", MARGIN, cursorY, titlePaint)
+            cursorY += 16f
+            canvas.drawText(
+                "Period: $rangeLabel   •   Logged Days: ${summary.totalLoggedDays}   •   Generated: ${LocalDate.now(clock).format(generatedFormatter())}",
+                MARGIN,
+                cursorY,
+                subtitlePaint,
+            )
+            cursorY += 14f
+
+            val boxTop = cursorY
+            val boxHeight = if (includeSleep) 68f else 52f
+            canvas.drawRoundRect(
+                RectF(MARGIN, boxTop, MARGIN + CONTENT_WIDTH, boxTop + boxHeight),
+                6f,
+                6f,
+                summaryBoxPaint,
+            )
+            canvas.drawRoundRect(
+                RectF(MARGIN, boxTop, MARGIN + CONTENT_WIDTH, boxTop + boxHeight),
+                6f,
+                6f,
+                borderPaint,
+            )
+
+            val meanMoodText = summary.meanBaselineMood?.let { String.format(locale, "%.1f", it) } ?: "—"
+            val extremesText = if (summary.highestMoodScore != null && summary.lowestMoodScore != null) {
+                "${summary.lowestMoodScore} – ${summary.highestMoodScore}"
+            } else {
+                "—"
+            }
+            val transientText = summary.transientFrequencyPercent?.let {
+                val amp = summary.meanTransientAmplitude?.let { a -> String.format(locale, "%.1f", a) } ?: "—"
+                "${summary.daysWithTransients}d (${it.toInt()}%, avg swing $amp)"
+            } ?: "—"
+            val adherenceText = summary.adherencePercent?.let {
+                "${it.toInt()}% (${summary.scheduledDosesTaken}/${summary.scheduledDosesTotal})"
+            } ?: "—"
+
+            val statPaint = TextPaint(bodyPaint).apply { textSize = 9.5f }
+            canvas.drawText("Mean Baseline Mood: $meanMoodText", MARGIN + 10f, boxTop + 18f, statPaint)
+            canvas.drawText("Mood Extremes (Low–High): $extremesText", MARGIN + 260f, boxTop + 18f, statPaint)
+            canvas.drawText("Transients: $transientText", MARGIN + 10f, boxTop + 36f, statPaint)
+            canvas.drawText(
+                "Med Adherence: $adherenceText   •   PRN Doses: ${summary.prnTotalEvents}",
+                MARGIN + 260f,
+                boxTop + 36f,
+                statPaint,
+            )
+            if (includeSleep) {
+                val sleepAvg = summary.averageSleepMinutes?.let { avg ->
+                    val mins = avg.toInt()
+                    "${mins / 60}h ${mins % 60}m (${summary.loggedSleepDays}d)"
+                } ?: "—"
+                canvas.drawText("Average Sleep (Wake-Up Attribution): $sleepAvg", MARGIN + 10f, boxTop + 54f, statPaint)
+            }
+
+            cursorY = boxTop + boxHeight + 16f
+
+            canvas.drawText("Mood Band & Trend Chart", MARGIN, cursorY, sectionPaint)
+            cursorY += 8f
+
+            val chartHeightPt = if (includeSleep) 270f else 195f
+            val chartBitmap = renderMoodbandChartsBitmap(
+                widthPx = (CONTENT_WIDTH * 2.5f).toInt(),
+                heightPx = (chartHeightPt * 2.5f).toInt(),
+                densityScale = 2.5f,
+                points = chartPoints,
+                includeSleep = includeSleep,
+            )
+            canvas.drawBitmap(
+                chartBitmap,
+                null,
+                RectF(MARGIN, cursorY, MARGIN + CONTENT_WIDTH, cursorY + chartHeightPt),
+                null,
+            )
+            chartBitmap.recycle()
+
+            drawFooter(canvas, pageNumber, subtitlePaint)
+            document.finishPage(page)
+
+            // Page 2+: Chronological Table
+            pageNumber++
+            page = document.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create())
+            canvas = page.canvas
+            cursorY = MARGIN + 12f
+            canvas.drawText("Chronological Log ($rangeLabel)", MARGIN, cursorY, sectionPaint)
+            cursorY += 12f
+
+            val columns = buildColumns(includeSleep)
+            cursorY = drawTableHeader(canvas, cursorY, columns, headerBgPaint, headerCellPaint)
+
+            if (sortedEntries.isEmpty()) {
+                canvas.drawText("No entries recorded for this period.", MARGIN + 6f, cursorY + 18f, bodyPaint)
+            } else {
+                val rowDateFormatter = dateFormatter()
+                for ((rowIndex, entry) in sortedEntries.withIndex()) {
+                    val rowTexts = buildRowTexts(entry, includeSleep, rowDateFormatter, locale)
+                    val layouts = columns.mapIndexed { colIdx, col ->
+                        StaticLayout.Builder.obtain(
+                            rowTexts[colIdx],
+                            0,
+                            rowTexts[colIdx].length,
+                            bodyPaint,
+                            (col.width - 8f).toInt().coerceAtLeast(16),
+                        )
+                            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                            .setLineSpacing(0f, 1.15f)
+                            .build()
+                    }
+                    val rowHeight = (layouts.maxOf { it.height } + 10f).coerceAtLeast(22f)
+
+                    if (cursorY + rowHeight > TABLE_BOTTOM_LIMIT) {
+                        drawFooter(canvas, pageNumber, subtitlePaint)
+                        document.finishPage(page)
+
+                        pageNumber++
+                        page = document.startPage(
+                            PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create(),
+                        )
+                        canvas = page.canvas
+                        cursorY = MARGIN
+                        cursorY = drawTableHeader(canvas, cursorY, columns, headerBgPaint, headerCellPaint)
+                    }
+
+                    if (rowIndex % 2 == 1) {
+                        canvas.drawRect(MARGIN, cursorY, MARGIN + CONTENT_WIDTH, cursorY + rowHeight, altRowPaint)
+                    }
+
+                    var x = MARGIN
+                    columns.forEachIndexed { colIdx, col ->
+                        canvas.withTranslation(x = x + 4f, y = cursorY + 5f) {
+                            layouts[colIdx].draw(this)
+                        }
+                        canvas.drawRect(x, cursorY, x + col.width, cursorY + rowHeight, borderPaint)
+                        x += col.width
+                    }
+                    cursorY += rowHeight
+                }
+            }
+
+            drawFooter(canvas, pageNumber, subtitlePaint)
+            document.finishPage(page)
+
+            FileOutputStream(outputFile).use { out ->
+                document.writeTo(out)
+            }
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                outputFile,
+            )
+            GeneratedPdfResult(
+                file = outputFile,
+                contentUri = uri,
+                pageCount = pageNumber,
+            )
+        } finally {
+            document.close()
+        }
+    }
+
+    private data class TableColumn(val title: String, val width: Float)
+
+    private fun buildColumns(includeSleep: Boolean): List<TableColumn> {
+        return if (includeSleep) {
+            listOf(
+                TableColumn("Date", 78f),
+                TableColumn("Mood (Base / Hi / Lo)", 88f),
+                TableColumn("Sleep & Note", 104f),
+                TableColumn("Medications", 142f),
+                TableColumn("Daily Note", CONTENT_WIDTH - 78f - 88f - 104f - 142f),
+            )
+        } else {
+            listOf(
+                TableColumn("Date", 82f),
+                TableColumn("Mood (Base / Hi / Lo)", 96f),
+                TableColumn("Medications", 182f),
+                TableColumn("Daily Note", CONTENT_WIDTH - 82f - 96f - 182f),
+            )
+        }
+    }
+
+    private fun buildRowTexts(
+        entry: DailyLog,
+        includeSleep: Boolean,
+        rowDateFormatter: DateTimeFormatter,
+        locale: Locale,
+    ): List<String> {
+        val dateText = entry.date.format(rowDateFormatter)
+        val moodText = buildString {
+            append(entry.baselineMood?.toString() ?: "—")
+            if (entry.transientHigh != null || entry.transientLow != null) {
+                append("\nHi: ${entry.transientHigh ?: "—"} / Lo: ${entry.transientLow ?: "—"}")
+            }
+        }
+        val medsText = if (entry.medicationLogs.isEmpty()) {
+            "—"
+        } else {
+            entry.medicationLogs.joinToString("\n") { med ->
+                val doseStr = formatDose(med.totalDose, med.unitSnapshot, locale)
+                when (med.doseType) {
+                    DoseType.SCHEDULED -> {
+                        val status = if (med.taken) doseStr else "Skipped ($doseStr)"
+                        val notePart = if (med.timingNote.isNotBlank()) " [${med.timingNote}]" else ""
+                        "${med.medicationNameSnapshot}: $status$notePart"
+                    }
+                    DoseType.PRN -> {
+                        val countTag = if (med.prnDoseCount > 1) " (${med.prnDoseCount}x)" else ""
+                        val notePart = if (med.timingNote.isNotBlank()) " [${med.timingNote}]" else ""
+                        "${med.medicationNameSnapshot} PRN: $doseStr$countTag$notePart"
+                    }
+                }
+            }
+        }
+        val dailyNote = entry.dailyNote.ifBlank { "—" }
+
+        return if (includeSleep) {
+            val sleepText = buildString {
+                append(entry.sleepMinutes?.let { "${it / 60}h ${it % 60}m" } ?: "—")
+                if (entry.sleepNote.isNotBlank()) {
+                    append("\n${entry.sleepNote}")
+                }
+            }
+            listOf(dateText, moodText, sleepText, medsText, dailyNote)
+        } else {
+            listOf(dateText, moodText, medsText, dailyNote)
+        }
+    }
+
+    private fun drawTableHeader(
+        canvas: android.graphics.Canvas,
+        topY: Float,
+        columns: List<TableColumn>,
+        bgPaint: Paint,
+        textPaint: TextPaint,
+    ): Float {
+        val headerHeight = 22f
+        canvas.drawRect(MARGIN, topY, MARGIN + CONTENT_WIDTH, topY + headerHeight, bgPaint)
+        var x = MARGIN
+        for (col in columns) {
+            canvas.drawText(col.title, x + 4f, topY + 14.5f, textPaint)
+            x += col.width
+        }
+        return topY + headerHeight
+    }
+
+    private fun drawFooter(canvas: android.graphics.Canvas, pageNumber: Int, paint: TextPaint) {
+        canvas.drawText("Moodband • Privacy-First On-Device Report", MARGIN, FOOTER_Y, paint)
+        val rightPaint = Paint(paint).apply { textAlign = Paint.Align.RIGHT }
+        canvas.drawText("Page $pageNumber", MARGIN + CONTENT_WIDTH, FOOTER_Y, rightPaint)
+    }
+
+    private fun formatDose(dose: Double, unit: String, locale: Locale): String {
+        val num = if (dose % 1.0 == 0.0) dose.toInt().toString() else String.format(locale, "%.2f", dose).trimEnd('0').trimEnd('.')
+        return if (unit.isBlank()) num else "$num $unit"
+    }
+}

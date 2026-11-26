@@ -1,0 +1,1239 @@
+package ca.bralten.moodband.ui.log
+
+import android.app.Activity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.TrendingDown
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Medication
+import androidx.compose.material.icons.outlined.NightlightRound
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ca.bralten.moodband.R
+import ca.bralten.moodband.data.health.HealthConnectAvailability
+import ca.bralten.moodband.domain.model.DailyMedicationLog
+import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.SleepSource
+import ca.bralten.moodband.domain.model.SleepTrackingMode
+import ca.bralten.moodband.domain.mood.FieveDunnerScale
+import ca.bralten.moodband.ui.common.formatLocalTime
+import ca.bralten.moodband.ui.theme.moodScoreColor
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private enum class PickerKind { BASELINE, HIGH, LOW }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DailyLogScreen(
+    viewModel: DailyLogViewModel,
+    healthConnectPermissions: Set<String>,
+    onNavigateToMedications: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
+    val context = LocalContext.current
+    val activity = context as? Activity
+
+    var activePickerKind by rememberSaveable { mutableStateOf<String?>(null) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    var pendingDateChangeIso by rememberSaveable { mutableStateOf<String?>(null) }
+    var showBackUnsavedDialog by rememberSaveable { mutableStateOf(false) }
+    var editingMedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var showAdditionalMedSheet by rememberSaveable { mutableStateOf(false) }
+    var showSleepOverrideDialog by rememberSaveable { mutableStateOf(false) }
+
+    val hcPermissionLauncher = rememberLauncherForActivityResult(
+        contract = PermissionController.createRequestPermissionResultContract(),
+    ) { granted ->
+        if (granted.containsAll(healthConnectPermissions)) {
+            viewModel.refreshHealthConnectSleep(autoOnly = false)
+        }
+    }
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.onResumeRefreshClock()
+        onPauseOrDispose {}
+    }
+
+    BackHandler(enabled = state.isDirty) {
+        showBackUnsavedDialog = true
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(state.scrollToSleepTrigger) {
+        if (state.scrollToSleepTrigger > 0 && state.preferences.sleepTrackingMode != SleepTrackingMode.DISABLED) {
+            listState.animateScrollToItem(2)
+        }
+    }
+
+    fun requestDateSwitch(targetDate: LocalDate) {
+        if (state.isDirty) {
+            pendingDateChangeIso = targetDate.toString()
+        } else {
+            viewModel.selectDate(targetDate)
+        }
+    }
+
+    val editingMedLog = editingMedKey?.let { key ->
+        state.medicationLogs.firstOrNull { medKey(it) == key }
+    }
+
+    Scaffold(
+        modifier = modifier,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        bottomBar = {
+            Surface(
+                tonalElevation = 3.dp,
+                shadowElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    if (state.isDirty) {
+                        OutlinedButton(
+                            onClick = { viewModel.discardUnsavedChanges() },
+                            enabled = !state.isSaving,
+                        ) {
+                            Text(stringResource(R.string.action_discard))
+                        }
+                    }
+                    Button(
+                        onClick = { viewModel.saveCurrentEntry() },
+                        enabled = state.canSave && !state.isSaving,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("save_entry_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Save,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = when {
+                                state.isSaving -> stringResource(R.string.action_saving)
+                                state.hasExistingEntry -> stringResource(R.string.action_save_changes)
+                                else -> stringResource(R.string.action_save_entry)
+                            },
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = innerPadding.calculateTopPadding() + 12.dp,
+                bottom = 20.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = innerPadding.calculateBottomPadding())
+                .testTag("daily_log_list"),
+        ) {
+            item(key = "date_header") {
+                DateNavigationHeader(
+                    selectedDate = state.selectedDate,
+                    effectiveDefaultDate = state.effectiveDefaultDate,
+                    isOvernightAttribution = state.isOvernightCutoffAttribution,
+                    cutoffFormatted = formatLocalTime(context, state.preferences.overnightCutoffTime),
+                    onPrevDay = { requestDateSwitch(state.selectedDate.minusDays(1)) },
+                    onNextDay = { requestDateSwitch(state.selectedDate.plusDays(1)) },
+                    onOpenPicker = { showDatePicker = true },
+                    onJumpDefault = { requestDateSwitch(state.effectiveDefaultDate) },
+                )
+            }
+
+            item(key = "mood_card") {
+                MoodEntryCard(
+                    baselineMood = state.baselineMood,
+                    transientHigh = state.transientHigh,
+                    transientLow = state.transientLow,
+                    dailyNote = state.dailyNote,
+                    onPickBaseline = { activePickerKind = PickerKind.BASELINE.name },
+                    onPickHigh = {
+                        if (state.baselineMood != null) {
+                            activePickerKind = PickerKind.HIGH.name
+                        }
+                    },
+                    onPickLow = {
+                        if (state.baselineMood != null) {
+                            activePickerKind = PickerKind.LOW.name
+                        }
+                    },
+                    onClearHigh = { viewModel.setTransientHigh(null) },
+                    onClearLow = { viewModel.setTransientLow(null) },
+                    onDailyNoteChange = { viewModel.setDailyNote(it) },
+                )
+            }
+
+            if (state.preferences.sleepTrackingMode != SleepTrackingMode.DISABLED) {
+                item(key = "sleep_card") {
+                    SleepEntryCard(
+                        selectedDate = state.selectedDate,
+                        sleepSyncVersion = state.sleepSyncVersion,
+                        mode = state.preferences.sleepTrackingMode,
+                        sleepMinutes = state.sleepMinutes,
+                        sleepSource = state.sleepSource,
+                        sleepNote = state.sleepNote,
+                        hcAvailability = state.healthConnectAvailability,
+                        hasHcPermission = state.hasHealthConnectPermission,
+                        isFetchingHc = state.isFetchingHealthConnect,
+                        hcStatusMessage = state.healthConnectStatusMessage,
+                        onManualSleepChange = { viewModel.setManualSleepMinutes(it, fromExternalDialog = false) },
+                        onSleepNoteChange = { viewModel.setSleepNote(it) },
+                        onRefreshHc = { viewModel.refreshHealthConnectSleep(autoOnly = false) },
+                        onRequestHcPermission = { hcPermissionLauncher.launch(healthConnectPermissions) },
+                        onOverrideHc = { showSleepOverrideDialog = true },
+                    )
+                }
+            }
+
+            item(key = "medications_card") {
+                MedicationsEntryCard(
+                    medicationLogs = state.medicationLogs,
+                    activeMasters = state.activeMedMasters,
+                    onToggleScheduled = { viewModel.toggleScheduledMedication(it) },
+                    onAddPrnDose = { viewModel.addPrnDose(it) },
+                    onEditMedLog = { editingMedKey = medKey(it) },
+                    onOpenAdditionalMedication = { showAdditionalMedSheet = true },
+                    onManageMedications = onNavigateToMedications,
+                )
+            }
+        }
+    }
+
+    val activeMoodPicker = when (activePickerKind) {
+        PickerKind.BASELINE.name -> MoodPickerMode.Baseline
+        PickerKind.HIGH.name -> state.baselineMood?.let { MoodPickerMode.TransientHigh(it) }
+        PickerKind.LOW.name -> state.baselineMood?.let { MoodPickerMode.TransientLow(it) }
+        else -> null
+    }
+    activeMoodPicker?.let { mode ->
+        val initial = when (mode) {
+            MoodPickerMode.Baseline -> state.baselineMood
+            is MoodPickerMode.TransientHigh -> state.transientHigh
+            is MoodPickerMode.TransientLow -> state.transientLow
+        }
+        MoodScorePickerSheet(
+            mode = mode,
+            initialScore = initial,
+            onDismiss = { activePickerKind = null },
+            onConfirm = { score ->
+                when (mode) {
+                    MoodPickerMode.Baseline -> viewModel.setBaselineMood(score)
+                    is MoodPickerMode.TransientHigh -> viewModel.setTransientHigh(score)
+                    is MoodPickerMode.TransientLow -> viewModel.setTransientLow(score)
+                }
+                activePickerKind = null
+            },
+        )
+    }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = state.selectedDate
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli(),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val millis = datePickerState.selectedDateMillis
+                        showDatePicker = false
+                        if (millis != null) {
+                            val picked = Instant.ofEpochMilli(millis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                            requestDateSwitch(picked)
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.action_go))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    pendingDateChangeIso?.let { iso ->
+        val target = LocalDate.parse(iso)
+        AlertDialog(
+            onDismissRequest = { pendingDateChangeIso = null },
+            title = { Text(stringResource(R.string.dialog_unsaved_title)) },
+            text = { Text(stringResource(R.string.dialog_unsaved_switch_body, state.selectedDate.toString())) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDateChangeIso = null
+                        viewModel.saveCurrentEntry {
+                            viewModel.selectDate(target)
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.action_save_and_switch))
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { pendingDateChangeIso = null }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                    TextButton(
+                        onClick = {
+                            pendingDateChangeIso = null
+                            viewModel.selectDate(target)
+                        },
+                    ) {
+                        Text(stringResource(R.string.action_discard))
+                    }
+                }
+            },
+        )
+    }
+
+    if (showBackUnsavedDialog) {
+        AlertDialog(
+            onDismissRequest = { showBackUnsavedDialog = false },
+            title = { Text(stringResource(R.string.dialog_unsaved_title)) },
+            text = { Text(stringResource(R.string.dialog_unsaved_leave_body, state.selectedDate.toString())) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBackUnsavedDialog = false
+                        viewModel.saveCurrentEntry {
+                            activity?.finish()
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.action_save_and_leave))
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { showBackUnsavedDialog = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                    TextButton(
+                        onClick = {
+                            showBackUnsavedDialog = false
+                            viewModel.discardUnsavedChanges()
+                            activity?.finish()
+                        },
+                    ) {
+                        Text(stringResource(R.string.action_discard))
+                    }
+                }
+            },
+        )
+    }
+
+    editingMedLog?.let { log ->
+        MedicationDayOverrideDialog(
+            log = log,
+            onDismiss = { editingMedKey = null },
+            onSave = { newDose, newNote ->
+                viewModel.updateMedicationOverride(log, newDose, newNote)
+                editingMedKey = null
+            },
+            onRemove = {
+                viewModel.removeMedicationLog(log)
+                editingMedKey = null
+            },
+        )
+    }
+
+    if (showAdditionalMedSheet) {
+        AdditionalMedicationSheet(
+            activeMasters = state.activeMedMasters,
+            previousMedications = state.previousMedications,
+            onDismiss = { showAdditionalMedSheet = false },
+            onConfirmAdd = { masterId, name, unit, doseType, dose, timingNote ->
+                viewModel.addAdditionalMedication(
+                    masterMedicationId = masterId,
+                    name = name,
+                    unit = unit,
+                    doseType = doseType,
+                    dose = dose,
+                    timingNote = timingNote,
+                )
+                showAdditionalMedSheet = false
+            },
+        )
+    }
+
+    if (showSleepOverrideDialog) {
+        SleepOverrideDialog(
+            initialMinutes = state.sleepMinutes,
+            onDismiss = { showSleepOverrideDialog = false },
+            onConfirm = { newMinutes ->
+                viewModel.setManualSleepMinutes(newMinutes, fromExternalDialog = true)
+                showSleepOverrideDialog = false
+            },
+        )
+    }
+}
+
+private fun medKey(log: DailyMedicationLog): String =
+    "${log.doseType.name}|${log.masterMedicationId ?: -1L}|${log.medicationNameSnapshot.lowercase()}|${log.unitSnapshot.lowercase()}"
+
+@Composable
+private fun DateNavigationHeader(
+    selectedDate: LocalDate,
+    effectiveDefaultDate: LocalDate,
+    isOvernightAttribution: Boolean,
+    cutoffFormatted: String,
+    onPrevDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onOpenPicker: () -> Unit,
+    onJumpDefault: () -> Unit,
+) {
+    val headerDateFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault())
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+            ) {
+                IconButton(onClick = onPrevDay) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = stringResource(R.string.cd_previous_day),
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenPicker)
+                        .padding(vertical = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CalendarMonth,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = selectedDate.format(headerDateFormatter),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                IconButton(onClick = onNextDay) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = stringResource(R.string.cd_next_day),
+                    )
+                }
+            }
+        }
+
+        if (selectedDate != effectiveDefaultDate) {
+            AssistChip(
+                onClick = onJumpDefault,
+                label = { Text(stringResource(R.string.log_jump_active_day, effectiveDefaultDate.toString())) },
+            )
+        } else if (isOvernightAttribution) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.NightlightRound,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.log_overnight_banner, cutoffFormatted),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MoodEntryCard(
+    baselineMood: Int?,
+    transientHigh: Int?,
+    transientLow: Int?,
+    dailyNote: String,
+    onPickBaseline: () -> Unit,
+    onPickHigh: () -> Unit,
+    onPickLow: () -> Unit,
+    onClearHigh: () -> Unit,
+    onClearLow: () -> Unit,
+    onDailyNoteChange: (String) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(16.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.log_mood_section_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+
+            val scoreColor = baselineMood?.let { moodScoreColor(it) } ?: MaterialTheme.colorScheme.surfaceVariant
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (baselineMood != null) scoreColor.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
+                ),
+                color = if (baselineMood != null) scoreColor.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onPickBaseline)
+                    .testTag("baseline_mood_selector"),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(14.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (baselineMood != null) scoreColor else MaterialTheme.colorScheme.surfaceVariant),
+                    ) {
+                        Text(
+                            text = baselineMood?.toString() ?: "—",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = if (baselineMood != null) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.log_baseline_mood),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = baselineMood?.let { FieveDunnerScale.describeScore(it) }
+                                ?: stringResource(R.string.log_tap_choose_anchor),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = stringResource(R.string.cd_edit_baseline_mood),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.log_transients_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val canPickHigh = baselineMood != null && baselineMood < FieveDunnerScale.MAX_SCORE
+                if (transientHigh != null) {
+                    InputChip(
+                        selected = true,
+                        onClick = onPickHigh,
+                        label = { Text("High: $transientHigh") },
+                        leadingIcon = {
+                            Icon(Icons.AutoMirrored.Outlined.TrendingUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = stringResource(R.string.cd_clear_transient_high),
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable(onClick = onClearHigh),
+                            )
+                        },
+                    )
+                } else {
+                    OutlinedButton(
+                        onClick = onPickHigh,
+                        enabled = canPickHigh,
+                        modifier = Modifier.testTag("add_transient_high_btn"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.TrendingUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.log_add_high))
+                    }
+                }
+
+                val canPickLow = baselineMood != null && baselineMood > FieveDunnerScale.MIN_SCORE
+                if (transientLow != null) {
+                    InputChip(
+                        selected = true,
+                        onClick = onPickLow,
+                        label = { Text("Low: $transientLow") },
+                        leadingIcon = {
+                            Icon(Icons.AutoMirrored.Outlined.TrendingDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = stringResource(R.string.cd_clear_transient_low),
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable(onClick = onClearLow),
+                            )
+                        },
+                    )
+                } else {
+                    OutlinedButton(
+                        onClick = onPickLow,
+                        enabled = canPickLow,
+                        modifier = Modifier.testTag("add_transient_low_btn"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.TrendingDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.log_add_low))
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = dailyNote,
+                onValueChange = onDailyNoteChange,
+                label = { Text(stringResource(R.string.log_daily_note_label)) },
+                placeholder = { Text(stringResource(R.string.log_daily_note_placeholder)) },
+                minLines = 2,
+                maxLines = 5,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SleepEntryCard(
+    selectedDate: LocalDate,
+    sleepSyncVersion: Int,
+    mode: SleepTrackingMode,
+    sleepMinutes: Int?,
+    sleepSource: SleepSource,
+    sleepNote: String,
+    hcAvailability: HealthConnectAvailability,
+    hasHcPermission: Boolean,
+    isFetchingHc: Boolean,
+    hcStatusMessage: String?,
+    onManualSleepChange: (Int?) -> Unit,
+    onSleepNoteChange: (String) -> Unit,
+    onRefreshHc: () -> Unit,
+    onRequestHcPermission: () -> Unit,
+    onOverrideHc: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("sleep_entry_card"),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.Bedtime,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.log_sleep_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                if (sleepMinutes != null) {
+                    Text(
+                        text = "${sleepMinutes / 60}h ${sleepMinutes % 60}m",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            when (mode) {
+                SleepTrackingMode.MANUAL -> {
+                    var hoursText by rememberSaveable(selectedDate.toString(), sleepSyncVersion) {
+                        mutableStateOf(sleepMinutes?.let { (it / 60).toString() }.orEmpty())
+                    }
+                    var minsText by rememberSaveable(selectedDate.toString(), sleepSyncVersion) {
+                        mutableStateOf(sleepMinutes?.let { (it % 60).toString() }.orEmpty())
+                    }
+
+                    fun commitFields(hStr: String, mStr: String) {
+                        if (hStr.isBlank() && mStr.isBlank()) {
+                            onManualSleepChange(null)
+                            return
+                        }
+                        val h = (hStr.toIntOrNull() ?: 0).coerceIn(0, 24)
+                        val m = (mStr.toIntOrNull() ?: 0).coerceIn(0, 59)
+                        onManualSleepChange((h * 60 + m).coerceIn(0, 24 * 60))
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedTextField(
+                            value = hoursText,
+                            onValueChange = { raw ->
+                                val filtered = raw.filter { it.isDigit() }.take(2)
+                                hoursText = filtered
+                                commitFields(filtered, minsText)
+                            },
+                            label = { Text(stringResource(R.string.log_hours_label)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("sleep_hours_field"),
+                        )
+                        OutlinedTextField(
+                            value = minsText,
+                            onValueChange = { raw ->
+                                val filtered = raw.filter { it.isDigit() }.take(2)
+                                minsText = filtered
+                                commitFields(hoursText, filtered)
+                            },
+                            label = { Text(stringResource(R.string.log_minutes_label)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("sleep_minutes_field"),
+                        )
+                    }
+                }
+
+                SleepTrackingMode.HEALTH_CONNECT -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        val badgeLabel = stringResource(
+                            when {
+                                sleepMinutes == null -> R.string.log_hc_no_sleep
+                                sleepSource == SleepSource.HEALTH_CONNECT -> R.string.log_hc_synced
+                                sleepSource == SleepSource.MANUAL -> R.string.log_hc_override
+                                else -> R.string.log_hc_logged
+                            },
+                        )
+                        Text(
+                            text = badgeLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = onRefreshHc,
+                            enabled = !isFetchingHc,
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.cd_refresh_hc))
+                        }
+                        OutlinedButton(onClick = onOverrideHc) {
+                            Text(stringResource(R.string.log_override_btn))
+                        }
+                    }
+
+                    if (hcAvailability == HealthConnectAvailability.AVAILABLE && !hasHcPermission) {
+                        FilledTonalButton(
+                            onClick = onRequestHcPermission,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.log_grant_hc_permission))
+                        }
+                    } else if (hcAvailability != HealthConnectAvailability.AVAILABLE) {
+                        Text(
+                            text = stringResource(R.string.log_hc_unavailable_msg),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+
+                    if (!hcStatusMessage.isNullOrBlank()) {
+                        Text(
+                            text = hcStatusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                SleepTrackingMode.DISABLED -> Unit
+            }
+
+            OutlinedTextField(
+                value = sleepNote,
+                onValueChange = onSleepNoteChange,
+                label = { Text(stringResource(R.string.log_sleep_note_label)) },
+                placeholder = { Text(stringResource(R.string.log_sleep_note_placeholder)) },
+                minLines = 1,
+                maxLines = 4,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sleep_note_field"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MedicationsEntryCard(
+    medicationLogs: List<DailyMedicationLog>,
+    activeMasters: List<MedicationMaster>,
+    onToggleScheduled: (DailyMedicationLog) -> Unit,
+    onAddPrnDose: (MedicationMaster) -> Unit,
+    onEditMedLog: (DailyMedicationLog) -> Unit,
+    onOpenAdditionalMedication: () -> Unit,
+    onManageMedications: () -> Unit,
+) {
+    val scheduledLogs = medicationLogs.filter { it.doseType == DoseType.SCHEDULED }
+    val prnLogs = medicationLogs.filter { it.doseType == DoseType.PRN }
+    val prnMasters = activeMasters.filter { it.isPrn }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.Medication,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.log_medications_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onManageMedications) {
+                    Text(stringResource(R.string.action_manage))
+                }
+            }
+
+            if (scheduledLogs.isEmpty() && prnLogs.isEmpty() && prnMasters.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.log_meds_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (scheduledLogs.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.log_meds_scheduled_header),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                for (med in scheduledLogs) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onEditMedLog(med) }
+                            .padding(vertical = 4.dp),
+                    ) {
+                        Checkbox(
+                            checked = med.taken,
+                            onCheckedChange = { onToggleScheduled(med) },
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = med.medicationNameSnapshot,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            val sub = buildString {
+                                append(formatDose(med.totalDose, med.unitSnapshot))
+                                if (!med.taken) append(" • Skipped")
+                                if (med.timingNote.isNotBlank()) append(" • ${med.timingNote}")
+                            }
+                            Text(
+                                text = sub,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = stringResource(R.string.cd_adjust_daily_dose),
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (prnMasters.isNotEmpty() || prnLogs.isNotEmpty()) {
+                if (scheduledLogs.isNotEmpty()) HorizontalDivider()
+                Text(
+                    text = stringResource(R.string.log_meds_prn_header),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                for (master in prnMasters) {
+                    val existingPrn = prnLogs.firstOrNull { it.masterMedicationId == master.id }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = existingPrn != null) {
+                                    if (existingPrn != null) onEditMedLog(existingPrn)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = master.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                if (existingPrn != null) {
+                                    val countTag = if (existingPrn.prnDoseCount > 0) " (${existingPrn.prnDoseCount}x)" else ""
+                                    val noteTag = if (existingPrn.timingNote.isNotBlank()) " • ${existingPrn.timingNote}" else ""
+                                    Text(
+                                        text = "${formatDose(existingPrn.totalDose, existingPrn.unitSnapshot)}$countTag$noteTag",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                } else {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.log_meds_single_dose,
+                                            formatDose(master.prnSingleDose ?: 0.0, master.unit),
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = { onAddPrnDose(master) },
+                                modifier = Modifier.testTag("add_prn_dose_${master.name}"),
+                            ) {
+                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.log_meds_add_dose))
+                            }
+                        }
+                    }
+                }
+
+                val orphanPrns = prnLogs.filter { prn ->
+                    prnMasters.none { it.id == prn.masterMedicationId }
+                }
+                for (orphan in orphanPrns) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        tonalElevation = 1.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onEditMedLog(orphan) },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(12.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(orphan.medicationNameSnapshot, style = MaterialTheme.typography.bodyLarge)
+                                val countTag = if (orphan.prnDoseCount > 0) " (${orphan.prnDoseCount}x)" else ""
+                                val noteTag = if (orphan.timingNote.isNotBlank()) " • ${orphan.timingNote}" else ""
+                                Text(
+                                    text = "${formatDose(orphan.totalDose, orphan.unitSnapshot)}$countTag$noteTag",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Icon(
+                                Icons.Outlined.Edit,
+                                contentDescription = stringResource(R.string.cd_edit_prn_snapshot),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onOpenAdditionalMedication,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("additional_medication_button"),
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.log_meds_additional_btn))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MedicationDayOverrideDialog(
+    log: DailyMedicationLog,
+    onDismiss: () -> Unit,
+    onSave: (Double, String) -> Unit,
+    onRemove: () -> Unit,
+) {
+    var doseText by rememberSaveable(medKey(log)) {
+        mutableStateOf(
+            if (log.totalDose % 1.0 == 0.0) log.totalDose.toInt().toString() else log.totalDose.toString(),
+        )
+    }
+    var noteText by rememberSaveable(medKey(log)) { mutableStateOf(log.timingNote) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${log.medicationNameSnapshot} (${if (log.doseType == DoseType.PRN) "PRN" else "Scheduled"})") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = doseText,
+                    onValueChange = { doseText = it },
+                    label = { Text("Dose (${log.unitSnapshot.ifBlank { "units" }})") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    label = { Text(stringResource(R.string.log_meds_note_label)) },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = onRemove) {
+                    Text(
+                        text = stringResource(
+                            if (log.doseType == DoseType.PRN) R.string.log_meds_remove_prn else R.string.log_meds_remove_day,
+                        ),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val parsed = doseText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: log.totalDose
+                    onSave(parsed, noteText)
+                },
+            ) {
+                Text(stringResource(R.string.action_apply))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun SleepOverrideDialog(
+    initialMinutes: Int?,
+    onDismiss: () -> Unit,
+    onConfirm: (Int?) -> Unit,
+) {
+    var hoursText by rememberSaveable(initialMinutes) {
+        mutableStateOf(initialMinutes?.let { (it / 60).toString() }.orEmpty())
+    }
+    var minsText by rememberSaveable(initialMinutes) {
+        mutableStateOf(initialMinutes?.let { (it % 60).toString() }.orEmpty())
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.log_sleep_override_title)) },
+        text = {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = hoursText,
+                    onValueChange = { hoursText = it.filter(Char::isDigit).take(2) },
+                    label = { Text(stringResource(R.string.log_hours_label)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = minsText,
+                    onValueChange = { minsText = it.filter(Char::isDigit).take(2) },
+                    label = { Text(stringResource(R.string.log_minutes_label)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (hoursText.isBlank() && minsText.isBlank()) {
+                        onConfirm(null)
+                    } else {
+                        val h = (hoursText.toIntOrNull() ?: 0).coerceIn(0, 24)
+                        val m = (minsText.toIntOrNull() ?: 0).coerceIn(0, 59)
+                        onConfirm((h * 60 + m).coerceIn(0, 24 * 60))
+                    }
+                },
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
+}
+
+internal fun formatDose(dose: Double, unit: String): String {
+    val num = if (dose % 1.0 == 0.0) {
+        dose.toInt().toString()
+    } else {
+        String.format(Locale.getDefault(), "%.2f", dose).trimEnd('0').trimEnd('.')
+    }
+    return if (unit.isBlank()) num else "$num $unit"
+}

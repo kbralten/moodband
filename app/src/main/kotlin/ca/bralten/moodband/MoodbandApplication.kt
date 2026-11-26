@@ -1,0 +1,45 @@
+package ca.bralten.moodband
+
+import android.app.Application
+import ca.bralten.moodband.data.health.HealthConnectSleepRepository
+import ca.bralten.moodband.data.local.MoodbandDatabase
+import ca.bralten.moodband.data.local.UserPreferencesRepository
+import ca.bralten.moodband.data.repository.MedicationRepository
+import ca.bralten.moodband.data.repository.MoodLogRepository
+import ca.bralten.moodband.export.PdfReportGenerator
+import ca.bralten.moodband.notifications.ReminderConstants
+import ca.bralten.moodband.notifications.ReminderScheduler
+import java.time.Clock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+class AppContainer(application: Application) {
+    val clock: Clock = Clock.systemDefaultZone()
+    val database: MoodbandDatabase = MoodbandDatabase.create(application)
+    val preferencesRepository: UserPreferencesRepository = UserPreferencesRepository(application)
+    val medicationRepository: MedicationRepository = MedicationRepository(database.medicationMasterDao())
+    val moodLogRepository: MoodLogRepository = MoodLogRepository(database.dailyLogDao(), clock)
+    val healthConnectRepository: HealthConnectSleepRepository = HealthConnectSleepRepository(application)
+    val reminderScheduler: ReminderScheduler = ReminderScheduler(application)
+    val pdfReportGenerator: PdfReportGenerator = PdfReportGenerator(application, clock)
+}
+
+class MoodbandApplication : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+        ReminderConstants.createNotificationChannels(this)
+        appScope.launch {
+            val prefs = container.preferencesRepository.preferences.first()
+            container.reminderScheduler.syncSchedules(prefs)
+        }
+    }
+}

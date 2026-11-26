@@ -1,0 +1,248 @@
+package ca.bralten.moodband.ui.charts
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import ca.bralten.moodband.domain.model.ChartDayPoint
+import ca.bralten.moodband.ui.theme.LocalChartPalette
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.abs
+
+private val tooltipDateFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault())
+
+@Composable
+fun MoodBandTimelineChart(
+    points: List<ChartDayPoint>,
+    showSleepSubplot: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalChartPalette.current
+    val density = LocalDensity.current
+    var selectedIndex by remember(points) { mutableStateOf<Int?>(null) }
+    val normalizedXs = remember(points) { computeNormalizedXPositions(points.map { it.date }) }
+
+    fun resolveTappedIndex(tapX: Float, widthPx: Float): Int? {
+        if (points.isEmpty() || normalizedXs.isEmpty()) return null
+        val leftPad = with(density) { 36.dp.toPx() }
+        val rightPad = with(density) { 14.dp.toPx() }
+        val plotWidth = (widthPx - leftPad - rightPad).coerceAtLeast(1f)
+        if (points.size == 1) return 0
+        val norm = ((tapX - leftPad) / plotWidth).coerceIn(0f, 1f)
+        return normalizedXs.indices.minByOrNull { abs(normalizedXs[it] - norm) }
+    }
+
+    val chartAccessibilitySummary = remember(points, showSleepSubplot) {
+        if (points.isEmpty()) {
+            "Mood trend chart with no entries."
+        } else {
+            val moodCount = points.count { it.baselineMood != null }
+            val sleepCount = if (showSleepSubplot) points.count { it.sleepMinutes != null } else 0
+            buildString {
+                append("Mood band chart spanning ${points.first().date} to ${points.last().date} with $moodCount logged mood day(s)")
+                if (showSleepSubplot) append(" and $sleepCount sleep night(s)")
+                append(".")
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = chartAccessibilitySummary },
+    ) {
+        if (points.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(200.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Log at least one day to view mood trends.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            return
+        }
+
+        // Selected day readout card
+        val selected = selectedIndex?.let { points.getOrNull(it) }
+        if (selected != null) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                ),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Text(
+                        text = selected.date.format(tooltipDateFormatter),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    val moodText = buildString {
+                        append("Mood: ")
+                        append(selected.baselineMood ?: "—")
+                        if (selected.transientHigh != null || selected.transientLow != null) {
+                            append(" (")
+                            append(selected.transientLow?.toString() ?: "—")
+                            append("–")
+                            append(selected.transientHigh?.toString() ?: "—")
+                            append(")")
+                        }
+                        if (showSleepSubplot) {
+                            append("  •  Sleep: ")
+                            append(selected.sleepMinutes?.let { "${it / 60}h ${it % 60}m" } ?: "—")
+                        }
+                        if (selected.scheduledTotal > 0 || selected.prnDoseEvents > 0) {
+                            append("  •  Meds: ${selected.scheduledTaken}/${selected.scheduledTotal}")
+                            if (selected.prnDoseEvents > 0) {
+                                append(" + ${selected.prnDoseEvents} PRN")
+                            }
+                        }
+                    }
+                    Text(
+                        text = moodText,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+                .pointerInput(points) {
+                    detectTapGestures { offset ->
+                        val idx = resolveTappedIndex(offset.x, size.width.toFloat())
+                        selectedIndex = if (selectedIndex == idx) null else idx
+                    }
+                },
+        ) {
+            drawMoodBandChart(
+                points = points,
+                palette = palette,
+                selectedIndex = selectedIndex,
+                showDateLabels = !showSleepSubplot,
+            )
+        }
+
+        if (showSleepSubplot) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Sleep Duration (Wake-Up Day)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 36.dp, bottom = 2.dp),
+            )
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(105.dp)
+                    .pointerInput(points) {
+                        detectTapGestures { offset ->
+                            val idx = resolveTappedIndex(offset.x, size.width.toFloat())
+                            selectedIndex = if (selectedIndex == idx) null else idx
+                        }
+                    },
+            ) {
+                drawSleepChart(
+                    points = points,
+                    palette = palette,
+                    selectedIndex = selectedIndex,
+                    showDateLabels = true,
+                )
+            }
+        }
+
+        if (points.any { it.scheduledTotal > 0 || it.prnDoseEvents > 0 }) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .pointerInput(points) {
+                        detectTapGestures { offset ->
+                            val idx = resolveTappedIndex(offset.x, size.width.toFloat())
+                            selectedIndex = if (selectedIndex == idx) null else idx
+                        }
+                    },
+            ) {
+                drawMedicationTrack(
+                    points = points,
+                    palette = palette,
+                    selectedIndex = selectedIndex,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LegendDot(color = palette.baselineDot, label = "Baseline")
+            LegendDot(color = palette.whiskerHigh, label = "High Swing")
+            LegendDot(color = palette.whiskerLow, label = "Low Swing")
+            if (showSleepSubplot) {
+                LegendDot(color = palette.sleepBar, label = "Sleep")
+            }
+            LegendDot(color = palette.medPrnMarker, label = "PRN")
+        }
+    }
+}
+
+@Composable
+private fun LegendDot(color: Color, label: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}

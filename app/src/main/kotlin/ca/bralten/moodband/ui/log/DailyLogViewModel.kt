@@ -1,0 +1,535 @@
+package ca.bralten.moodband.ui.log
+
+import androidx.lifecycle.SAVED_STATE_REGISTRY_OWNER_KEY
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.VIEW_MODEL_STORE_OWNER_KEY
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
+import ca.bralten.moodband.data.health.HealthConnectAvailability
+import ca.bralten.moodband.data.health.HealthConnectSleepRepository
+import ca.bralten.moodband.data.health.SleepFetchResult
+import ca.bralten.moodband.data.local.UserPreferencesRepository
+import ca.bralten.moodband.data.repository.MedicationRepository
+import ca.bralten.moodband.data.repository.MoodLogRepository
+import ca.bralten.moodband.domain.model.DailyLog
+import ca.bralten.moodband.domain.model.DailyMedicationLog
+import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.PreviouslyLoggedMedication
+import ca.bralten.moodband.domain.model.SleepSource
+import ca.bralten.moodband.domain.model.SleepTrackingMode
+import ca.bralten.moodband.domain.model.UserPreferences
+import ca.bralten.moodband.domain.mood.FieveDunnerScale
+import ca.bralten.moodband.domain.time.EffectiveDateResolver
+import java.time.Clock
+import java.time.LocalDate
+import java.time.ZonedDateTime
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class DailyLogUiState(
+    val selectedDate: LocalDate = LocalDate.now(),
+    val effectiveDefaultDate: LocalDate = LocalDate.now(),
+    val isOvernightCutoffAttribution: Boolean = false,
+    val preferences: UserPreferences = UserPreferences(),
+    val hasExistingEntry: Boolean = false,
+    val baselineMood: Int? = null,
+    val transientHigh: Int? = null,
+    val transientLow: Int? = null,
+    val dailyNote: String = "",
+    val sleepMinutes: Int? = null,
+    val sleepSource: SleepSource = SleepSource.NONE,
+    val sleepNote: String = "",
+    val medicationLogs: List<DailyMedicationLog> = emptyList(),
+    val activeMedMasters: List<MedicationMaster> = emptyList(),
+    val previousMedications: List<PreviouslyLoggedMedication> = emptyList(),
+    val healthConnectAvailability: HealthConnectAvailability = HealthConnectAvailability.UNAVAILABLE,
+    val hasHealthConnectPermission: Boolean = false,
+    val isFetchingHealthConnect: Boolean = false,
+    val healthConnectStatusMessage: String? = null,
+    val isDirty: Boolean = false,
+    val isSaving: Boolean = false,
+    val scrollToSleepTrigger: Int = 0,
+    val sleepSyncVersion: Int = 0,
+) {
+    val canSave: Boolean
+        get() = isDirty || (!hasExistingEntry && (
+            baselineMood != null ||
+                dailyNote.isNotBlank() ||
+                sleepMinutes != null ||
+                sleepNote.isNotBlank() ||
+                medicationLogs.isNotEmpty()
+            ))
+}
+
+class DailyLogViewModel(
+    private val moodLogRepository: MoodLogRepository,
+    private val medicationRepository: MedicationRepository,
+    private val preferencesRepository: UserPreferencesRepository,
+    private val healthConnectRepository: HealthConnectSleepRepository,
+    private val clock: Clock,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(DailyLogUiState())
+    val uiState: StateFlow<DailyLogUiState> = _uiState.asStateFlow()
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private var loadJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            val prefs = preferencesRepository.preferences.first()
+            val now = ZonedDateTime.now(clock)
+            val defaultDate = EffectiveDateResolver.effectiveLogDate(now, prefs.overnightCutoffTime)
+            val isOvernight = EffectiveDateResolver.isBeforeOvernightCutoff(now, prefs.overnightCutoffTime)
+            val restoredDate = savedStateHandle.get<String>(KEY_SELECTED_DATE)
+                ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                ?: defaultDate
+            _uiState.update {
+                it.copy(
+                    selectedDate = restoredDate,
+                    effectiveDefaultDate = defaultDate,
+                    isOvernightCutoffAttribution = isOvernight,
+                    preferences = prefs,
+                )
+            }
+            loadDate(restoredDate)
+        }
+
+        viewModelScope.launch {
+            preferencesRepository.preferences.collect { prefs ->
+                val now = ZonedDateTime.now(clock)
+                val effective = EffectiveDateResolver.effectiveLogDate(now, prefs.overnightCutoffTime)
+                val isOvernight = EffectiveDateResolver.isBeforeOvernightCutoff(now, prefs.overnightCutoffTime)
+                val oldMode = _uiState.value.preferences.sleepTrackingMode
+                _uiState.update {
+                    it.copy(
+                        preferences = prefs,
+                        effectiveDefaultDate = effective,
+                        isOvernightCutoffAttribution = isOvernight,
+                    )
+                }
+                if (oldMode != SleepTrackingMode.HEALTH_CONNECT &&
+                    prefs.sleepTrackingMode == SleepTrackingMode.HEALTH_CONNECT
+                ) {
+                    refreshHealthConnectSleep(autoOnly = true)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                medicationRepository.observeActiveMedications(),
+                moodLogRepository.observeLoggedMedicationHistory(),
+            ) { activeMeds, history ->
+                val activeKeys = activeMeds.map {
+                    it.name.trim().lowercase() to it.unit.trim().lowercase()
+                }.toSet()
+                val nonMasterHistory = history.filterNot {
+                    (it.name.trim().lowercase() to it.unit.trim().lowercase()) in activeKeys
+                }
+                activeMeds to nonMasterHistory
+            }.collect { (activeMeds, previousMeds) ->
+                _uiState.update { state ->
+                    if (!state.hasExistingEntry && !state.isDirty) {
+                        state.copy(
+                            activeMedMasters = activeMeds,
+                            previousMedications = previousMeds,
+                            medicationLogs = MoodLogRepository.buildInitialDraftMedLogs(
+                                date = state.selectedDate,
+                                existingLog = null,
+                                activeMasters = activeMeds,
+                            ),
+                        )
+                    } else {
+                        state.copy(
+                            activeMedMasters = activeMeds,
+                            previousMedications = previousMeds,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun selectDate(date: LocalDate) {
+        loadDate(date)
+    }
+
+    fun onResumeRefreshClock() {
+        val currentState = _uiState.value
+        val now = ZonedDateTime.now(clock)
+        val newEffective = EffectiveDateResolver.effectiveLogDate(now, currentState.preferences.overnightCutoffTime)
+        val newIsOvernight = EffectiveDateResolver.isBeforeOvernightCutoff(now, currentState.preferences.overnightCutoffTime)
+        val rolledOver = newEffective != currentState.effectiveDefaultDate
+        val wasOnPreviousDefault = currentState.selectedDate == currentState.effectiveDefaultDate
+
+        _uiState.update {
+            it.copy(
+                effectiveDefaultDate = newEffective,
+                isOvernightCutoffAttribution = newIsOvernight,
+            )
+        }
+        if (rolledOver && wasOnPreviousDefault && !currentState.isDirty) {
+            loadDate(newEffective)
+        }
+    }
+
+    fun openFromDeepLink(target: String) {
+        viewModelScope.launch {
+            val prefs = preferencesRepository.getCurrent()
+            val now = ZonedDateTime.now(clock)
+            if (target == "sleep") {
+                val wakeDate = EffectiveDateResolver.sleepWakeUpDate(now)
+                loadDate(wakeDate)
+                _uiState.update { it.copy(scrollToSleepTrigger = it.scrollToSleepTrigger + 1) }
+            } else {
+                val effectiveDate = EffectiveDateResolver.effectiveLogDate(now, prefs.overnightCutoffTime)
+                loadDate(effectiveDate)
+            }
+        }
+    }
+
+    fun loadDate(date: LocalDate) {
+        savedStateHandle[KEY_SELECTED_DATE] = date.toString()
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            val existing = moodLogRepository.getLogForDate(date)
+            val activeMeds = medicationRepository.getActiveMedications()
+            val prefs = preferencesRepository.getCurrent()
+            val hcAvailability = healthConnectRepository.getAvailability()
+            val hcPermission = if (prefs.sleepTrackingMode == SleepTrackingMode.HEALTH_CONNECT) {
+                healthConnectRepository.hasSleepPermission()
+            } else {
+                false
+            }
+            val draftMedLogs = MoodLogRepository.buildInitialDraftMedLogs(date, existing, activeMeds)
+
+            _uiState.update {
+                it.copy(
+                    selectedDate = date,
+                    preferences = prefs,
+                    hasExistingEntry = existing != null,
+                    baselineMood = existing?.baselineMood,
+                    transientHigh = existing?.transientHigh,
+                    transientLow = existing?.transientLow,
+                    dailyNote = existing?.dailyNote.orEmpty(),
+                    sleepMinutes = existing?.sleepMinutes,
+                    sleepSource = existing?.sleepSource ?: SleepSource.NONE,
+                    sleepNote = existing?.sleepNote.orEmpty(),
+                    medicationLogs = draftMedLogs,
+                    activeMedMasters = activeMeds,
+                    healthConnectAvailability = hcAvailability,
+                    hasHealthConnectPermission = hcPermission,
+                    healthConnectStatusMessage = null,
+                    isDirty = false,
+                    sleepSyncVersion = it.sleepSyncVersion + 1,
+                )
+            }
+
+            if (prefs.sleepTrackingMode == SleepTrackingMode.HEALTH_CONNECT &&
+                (existing == null || (existing.sleepMinutes == null && existing.sleepSource == SleepSource.NONE))
+            ) {
+                refreshHealthConnectSleep(autoOnly = true)
+            }
+        }
+    }
+
+    fun setBaselineMood(score: Int?) {
+        _uiState.update { state ->
+            val (validHigh, validLow) = FieveDunnerScale.reconcileTransients(
+                baseline = score,
+                transientHigh = state.transientHigh,
+                transientLow = state.transientLow,
+            )
+            state.copy(
+                baselineMood = score,
+                transientHigh = validHigh,
+                transientLow = validLow,
+                isDirty = true,
+            )
+        }
+    }
+
+    fun setTransientHigh(score: Int?) {
+        _uiState.update { state ->
+            val base = state.baselineMood ?: return@update state
+            val valid = score?.takeIf { FieveDunnerScale.isValidTransientHigh(base, it) }
+            state.copy(transientHigh = valid, isDirty = true)
+        }
+    }
+
+    fun setTransientLow(score: Int?) {
+        _uiState.update { state ->
+            val base = state.baselineMood ?: return@update state
+            val valid = score?.takeIf { FieveDunnerScale.isValidTransientLow(base, it) }
+            state.copy(transientLow = valid, isDirty = true)
+        }
+    }
+
+    fun setDailyNote(note: String) {
+        _uiState.update { it.copy(dailyNote = note, isDirty = true) }
+    }
+
+    fun setManualSleepMinutes(minutes: Int?, fromExternalDialog: Boolean = false) {
+        _uiState.update { state ->
+            val clean = minutes?.coerceIn(0, 24 * 60)
+            state.copy(
+                sleepMinutes = clean,
+                sleepSource = if (clean == null) SleepSource.NONE else SleepSource.MANUAL,
+                isDirty = true,
+                sleepSyncVersion = if (fromExternalDialog) state.sleepSyncVersion + 1 else state.sleepSyncVersion,
+            )
+        }
+    }
+
+    fun setSleepNote(note: String) {
+        _uiState.update { it.copy(sleepNote = note, isDirty = true) }
+    }
+
+    fun refreshHealthConnectSleep(autoOnly: Boolean = false) {
+        val currentState = _uiState.value
+        val targetDate = currentState.selectedDate
+        viewModelScope.launch {
+            val availability = healthConnectRepository.getAvailability()
+            val hasPerm = healthConnectRepository.hasSleepPermission()
+            _uiState.update {
+                it.copy(
+                    healthConnectAvailability = availability,
+                    hasHealthConnectPermission = hasPerm,
+                    isFetchingHealthConnect = true,
+                    healthConnectStatusMessage = null,
+                )
+            }
+
+            if (availability != HealthConnectAvailability.AVAILABLE) {
+                _uiState.update {
+                    it.copy(
+                        isFetchingHealthConnect = false,
+                        healthConnectStatusMessage = if (!autoOnly) "Health Connect is not available on this device." else null,
+                    )
+                }
+                return@launch
+            }
+
+            when (val result = healthConnectRepository.fetchSleepMinutesForWakeDate(targetDate)) {
+                is SleepFetchResult.Success -> {
+                    _uiState.update { state ->
+                        if (state.selectedDate != targetDate) return@update state
+                        if (result.minutes != null) {
+                            state.copy(
+                                sleepMinutes = result.minutes,
+                                sleepSource = SleepSource.HEALTH_CONNECT,
+                                isFetchingHealthConnect = false,
+                                healthConnectStatusMessage = if (!autoOnly) "Synced from Health Connect." else null,
+                                isDirty = state.isDirty || !autoOnly || result.minutes != state.sleepMinutes,
+                                sleepSyncVersion = state.sleepSyncVersion + 1,
+                            )
+                        } else {
+                            state.copy(
+                                isFetchingHealthConnect = false,
+                                healthConnectStatusMessage = if (!autoOnly) "No Health Connect sleep sessions found for this wake-up date." else null,
+                            )
+                        }
+                    }
+                }
+                SleepFetchResult.PermissionMissing -> {
+                    _uiState.update {
+                        it.copy(
+                            hasHealthConnectPermission = false,
+                            isFetchingHealthConnect = false,
+                            healthConnectStatusMessage = if (!autoOnly) "Grant Health Connect sleep read permission to sync." else null,
+                        )
+                    }
+                }
+                SleepFetchResult.Unavailable -> {
+                    _uiState.update {
+                        it.copy(
+                            isFetchingHealthConnect = false,
+                            healthConnectStatusMessage = if (!autoOnly) "Health Connect is unavailable." else null,
+                        )
+                    }
+                }
+                is SleepFetchResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isFetchingHealthConnect = false,
+                            healthConnectStatusMessage = result.message,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun toggleScheduledMedication(log: DailyMedicationLog) {
+        _uiState.update { state ->
+            val updated = state.medicationLogs.map { item ->
+                if (item.doseType == DoseType.SCHEDULED &&
+                    item.masterMedicationId == log.masterMedicationId &&
+                    item.medicationNameSnapshot == log.medicationNameSnapshot
+                ) {
+                    item.copy(taken = !item.taken)
+                } else {
+                    item
+                }
+            }
+            state.copy(medicationLogs = updated, isDirty = true)
+        }
+    }
+
+    fun updateMedicationOverride(
+        target: DailyMedicationLog,
+        newDose: Double,
+        newNote: String,
+    ) {
+        _uiState.update { state ->
+            val updated = state.medicationLogs.map { item ->
+                if (item.doseType == target.doseType &&
+                    item.masterMedicationId == target.masterMedicationId &&
+                    item.medicationNameSnapshot == target.medicationNameSnapshot
+                ) {
+                    item.copy(
+                        totalDose = newDose.coerceAtLeast(0.0),
+                        timingNote = newNote,
+                    )
+                } else {
+                    item
+                }
+            }
+            state.copy(medicationLogs = updated, isDirty = true)
+        }
+    }
+
+    fun addPrnDose(master: MedicationMaster) {
+        _uiState.update { state ->
+            val updated = MoodLogRepository.addPrnDose(
+                currentLogs = state.medicationLogs,
+                master = master,
+                date = state.selectedDate,
+            )
+            state.copy(medicationLogs = updated, isDirty = true)
+        }
+    }
+
+    fun removePrnLog(target: DailyMedicationLog) {
+        removeMedicationLog(target)
+    }
+
+    fun removeMedicationLog(target: DailyMedicationLog) {
+        _uiState.update { state ->
+            val updated = state.medicationLogs.filterNot {
+                it.doseType == target.doseType &&
+                    it.masterMedicationId == target.masterMedicationId &&
+                    it.medicationNameSnapshot.equals(target.medicationNameSnapshot, ignoreCase = true) &&
+                    it.unitSnapshot.equals(target.unitSnapshot, ignoreCase = true)
+            }
+            state.copy(medicationLogs = updated, isDirty = true)
+        }
+    }
+
+    fun addAdditionalMedication(
+        masterMedicationId: Long?,
+        name: String,
+        unit: String,
+        doseType: DoseType,
+        dose: Double,
+        timingNote: String,
+    ) {
+        _uiState.update { state ->
+            val updated = MoodLogRepository.addAdditionalMedicationLog(
+                currentLogs = state.medicationLogs,
+                date = state.selectedDate,
+                masterMedicationId = masterMedicationId,
+                name = name,
+                unit = unit,
+                doseType = doseType,
+                dose = dose,
+                timingNote = timingNote,
+            )
+            state.copy(medicationLogs = updated, isDirty = true)
+        }
+    }
+
+    fun saveCurrentEntry(onSaved: () -> Unit = {}) {
+        val state = _uiState.value
+        if (state.isSaving) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true) }
+            val log = DailyLog(
+                date = state.selectedDate,
+                baselineMood = state.baselineMood,
+                transientHigh = state.transientHigh,
+                transientLow = state.transientLow,
+                dailyNote = state.dailyNote,
+                sleepMinutes = state.sleepMinutes,
+                sleepSource = state.sleepSource,
+                sleepNote = state.sleepNote,
+                medicationLogs = state.medicationLogs,
+            )
+            moodLogRepository.saveDailyLog(log)
+            val reloaded = moodLogRepository.getLogForDate(state.selectedDate)
+            _uiState.update {
+                it.copy(
+                    hasExistingEntry = true,
+                    medicationLogs = reloaded?.medicationLogs ?: it.medicationLogs,
+                    isDirty = false,
+                    isSaving = false,
+                )
+            }
+            _events.tryEmit("Entry saved for ${state.selectedDate}")
+            onSaved()
+        }
+    }
+
+    fun discardUnsavedChanges() {
+        loadDate(_uiState.value.selectedDate)
+    }
+
+    class Factory(
+        private val moodLogRepository: MoodLogRepository,
+        private val medicationRepository: MedicationRepository,
+        private val preferencesRepository: UserPreferencesRepository,
+        private val healthConnectRepository: HealthConnectSleepRepository,
+        private val clock: Clock,
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+            val handle = if (
+                extras[SAVED_STATE_REGISTRY_OWNER_KEY] != null &&
+                extras[VIEW_MODEL_STORE_OWNER_KEY] != null
+            ) {
+                extras.createSavedStateHandle()
+            } else {
+                SavedStateHandle()
+            }
+            return DailyLogViewModel(
+                moodLogRepository = moodLogRepository,
+                medicationRepository = medicationRepository,
+                preferencesRepository = preferencesRepository,
+                healthConnectRepository = healthConnectRepository,
+                clock = clock,
+                savedStateHandle = handle,
+            ) as T
+        }
+    }
+
+    companion object {
+        private const val KEY_SELECTED_DATE = "selected_date"
+    }
+}

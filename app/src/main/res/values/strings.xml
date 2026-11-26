@@ -1,0 +1,194 @@
+<resources>
+    <string name="app_name">Moodband</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_log">Log</string>
+    <string name="nav_history">History</string>
+    <string name="nav_insights">Insights</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Common Actions -->
+    <string name="action_save">Save</string>
+    <string name="action_save_entry">Save Entry</string>
+    <string name="action_save_changes">Save Changes</string>
+    <string name="action_saving">Saving…</string>
+    <string name="action_discard">Discard</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_apply">Apply</string>
+    <string name="action_go">Go</string>
+    <string name="action_back">Back</string>
+    <string name="action_close">Close</string>
+    <string name="action_manage">Manage</string>
+    <string name="action_select">Select</string>
+    <string name="action_save_and_leave">Save &amp; Leave</string>
+    <string name="action_save_and_switch">Save &amp; Switch</string>
+    <string name="action_open_settings">Open Settings</string>
+
+    <!-- Unsaved Changes Dialogs -->
+    <string name="dialog_unsaved_title">Unsaved changes</string>
+    <string name="dialog_unsaved_leave_body">Save your entry for %1$s before leaving?</string>
+    <string name="dialog_unsaved_switch_body">Save your changes for %1$s before switching dates?</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_mood_name">Daily Mood Check-in</string>
+    <string name="notif_channel_mood_desc">Daily reminder to log your Fieve-Dunner mood, medications, and notes.</string>
+    <string name="notif_channel_sleep_name">Morning Sleep Check-in</string>
+    <string name="notif_channel_sleep_desc">Morning reminder to record last night\'s sleep duration when using Manual Sleep mode.</string>
+    <string name="notif_mood_title">Daily Moodband Check-in</string>
+    <string name="notif_mood_body">Tap to log your Fieve-Dunner mood, medications, and daily note.</string>
+    <string name="notif_sleep_title">Morning Sleep Check-in</string>
+    <string name="notif_sleep_body">Tap to log last night\'s sleep duration and sleep notes.</string>
+
+    <!-- Health Connect Rationale -->
+    <string name="hc_rationale_title">Moodband &amp; Health Connect</string>
+    <string name="hc_rationale_body_primary">Moodband reads your Sleep Sessions strictly on-device so you can correlate prior-night sleep duration with your Fieve-Dunner mood ratings.</string>
+    <string name="hc_rationale_body_privacy">Your sleep and mood records never leave your phone—there are no cloud accounts, analytics trackers, or external uploads.</string>
+
+    <!-- Daily Log Screen -->
+    <string name="cd_previous_day">Previous day</string>
+    <string name="cd_next_day">Next day</string>
+    <string name="cd_edit_baseline_mood">Edit baseline mood</string>
+    <string name="cd_clear_transient_high">Clear transient high</string>
+    <string name="cd_clear_transient_low">Clear transient low</string>
+    <string name="cd_refresh_hc">Refresh Health Connect</string>
+    <string name="cd_adjust_daily_dose">Adjust daily dose</string>
+    <string name="cd_edit_prn_snapshot">Edit PRN snapshot</string>
+    <string name="log_jump_active_day">Jump to active check-in day (%1$s)</string>
+    <string name="log_overnight_banner">Before %1$s overnight cutoff — attributing to Yesterday.</string>
+    <string name="log_mood_section_title">Fieve-Dunner Mood</string>
+    <string name="log_baseline_mood">Baseline Mood</string>
+    <string name="log_tap_choose_anchor">Tap to choose anchor &amp; fine-tune ±5</string>
+    <string name="log_transients_label">Intraday Transients (\"But Sometimes\" — Optional)</string>
+    <string name="log_add_high">Add High</string>
+    <string name="log_add_low">Add Low</string>
+    <string name="log_daily_note_label">Daily Context Note</string>
+    <string name="log_daily_note_placeholder">Triggers, stressors, energy, or general notes…</string>
+    <string name="log_sleep_title">Sleep (Wake-Up Attribution)</string>
+    <string name="log_hours_label">Hours</string>
+    <string name="log_minutes_label">Minutes</string>
+    <string name="log_sleep_note_label">Sleep Note (Optional)</string>
+    <string name="log_sleep_note_placeholder">Insomnia, nightmares, wake-ups, quality…</string>
+    <string name="log_hc_no_sleep">No sleep imported</string>
+    <string name="log_hc_synced">Synced via Health Connect</string>
+    <string name="log_hc_override">Manual override</string>
+    <string name="log_hc_logged">Logged</string>
+    <string name="log_override_btn">Override</string>
+    <string name="log_grant_hc_permission">Grant Health Connect Sleep Permission</string>
+    <string name="log_hc_unavailable_msg">Health Connect is unavailable or requires update; use Override for manual entry.</string>
+    <string name="log_sleep_override_title">Manual Sleep Override</string>
+    <string name="log_medications_title">Medications</string>
+    <string name="log_meds_empty">No medications logged for this day. Tap Additional Medication below or configure defaults in Manage.</string>
+    <string name="log_meds_scheduled_header">Scheduled / Maintenance</string>
+    <string name="log_meds_prn_header">PRN / As-Needed</string>
+    <string name="log_meds_add_dose">Add Dose</string>
+    <string name="log_meds_additional_btn">Additional Medication</string>
+    <string name="log_meds_single_dose">Single dose: %1$s</string>
+    <string name="log_meds_remove_prn">Remove PRN entry for this day</string>
+    <string name="log_meds_remove_day">Remove from this day</string>
+    <string name="log_meds_note_label">Timing / Reason Note</string>
+
+    <!-- Mood Score Picker -->
+    <string name="picker_baseline_title">Select Baseline Mood</string>
+    <string name="picker_high_title">Transient High (&gt; %1$d)</string>
+    <string name="picker_low_title">Transient Low (&lt; %1$d)</string>
+    <string name="picker_step1_subtitle">Step 1 of 2: Pick a Fieve-Dunner anchor</string>
+    <string name="picker_step2_subtitle">Step 2 of 2: Fine-tune ±5 offset</string>
+    <string name="picker_adjust_score">Adjust Score</string>
+    <string name="picker_change_anchor">Change Anchor</string>
+    <string name="picker_apply_score">Apply %1$d</string>
+    <string name="cd_back_to_anchors">Back to anchors</string>
+    <string name="cd_show_calibration">Show calibration description</string>
+    <string name="cd_hide_calibration">Hide calibration description</string>
+
+    <!-- Additional Medication Sheet -->
+    <string name="add_med_title">Additional Medication</string>
+    <string name="add_med_subtitle">Log a medication from your master list, a previously logged medication, or a one-off entry.</string>
+    <string name="add_med_one_off_btn">Add One-Off Medication</string>
+    <string name="add_med_current_header">Current Medications</string>
+    <string name="add_med_previous_header">Previously Logged (Not in Master List)</string>
+    <string name="add_med_empty_hint">No current or previously logged medications yet. Use Add One-Off Medication above.</string>
+    <string name="add_med_one_off_title">One-Off Medication</string>
+    <string name="add_med_dosing_type">Dosing Type</string>
+    <string name="add_med_type_daily">Daily / Scheduled</string>
+    <string name="add_med_type_prn">PRN / As-Needed</string>
+    <string name="add_med_confirm">Add to Day</string>
+    <string name="cd_back_to_med_choices">Back to medication choices</string>
+
+    <!-- Medication Manager -->
+    <string name="med_mgr_title">Manage Medications</string>
+    <string name="med_mgr_snapshot_note">Editing default dosages or archiving a medication only affects future entries. Past daily logs and PDF reports keep their point-in-time dose snapshots.</string>
+    <string name="med_mgr_empty_title">No active medications</string>
+    <string name="med_mgr_empty_body">Tap + to add a scheduled maintenance medication, an as-needed (PRN) medication, or one with both.</string>
+    <string name="med_mgr_add">Add Medication</string>
+    <string name="med_mgr_edit">Edit Medication</string>
+    <string name="med_mgr_archive_title">Archive %1$s?</string>
+    <string name="med_mgr_archive_body">Archiving removes %1$s from future check-ins while keeping all past daily logs and PDF snapshots untouched.</string>
+    <string name="med_mgr_archive_confirm">Archive</string>
+    <string name="med_mgr_name_label">Medication Name</string>
+    <string name="med_mgr_name_placeholder">e.g., Lithium, Quetiapine</string>
+    <string name="med_mgr_unit_label">Unit</string>
+    <string name="med_mgr_scheduled_toggle">Scheduled (Maintenance)</string>
+    <string name="med_mgr_prn_toggle">PRN (As-Needed / Booster)</string>
+
+    <!-- History Screen -->
+    <string name="cd_previous_month">Previous month</string>
+    <string name="cd_next_month">Next month</string>
+    <string name="history_entries_count">Entries in %1$s (%2$d)</string>
+    <string name="history_empty_title">No logs in %1$s</string>
+    <string name="history_empty_body">Tap any date on the calendar above to add or backfill an entry.</string>
+
+    <!-- Insights Screen -->
+    <string name="insights_chart_title">Mood Band &amp; Correlations</string>
+    <string name="insights_chart_subtitle">Tap any point on the timeline to inspect that day.</string>
+    <string name="insights_stats_header">Summary Statistics (%1$s)</string>
+    <string name="insights_stat_mean_baseline">Mean Baseline</string>
+    <string name="insights_stat_range">Range (Low–High)</string>
+    <string name="insights_stat_includes_transients">Includes transients</string>
+    <string name="insights_stat_transients">Transients</string>
+    <string name="insights_stat_no_swings">No swings logged</string>
+    <string name="insights_stat_med_adherence">Med Adherence</string>
+    <string name="insights_stat_avg_sleep">Average Sleep Duration</string>
+    <string name="insights_export_pdf_cta">Export Clinician PDF Report</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_cutoff_title">Overnight Cutoff</string>
+    <string name="settings_cutoff_desc">Logs started before the cutoff time attribute to Yesterday automatically.</string>
+    <string name="settings_cutoff_time_label">Cutoff Time</string>
+    <string name="settings_sleep_mode_title">Sleep Tracking Mode</string>
+    <string name="settings_sleep_disabled">Disabled</string>
+    <string name="settings_sleep_disabled_desc">Hides all sleep inputs, notifications, notes, and charts.</string>
+    <string name="settings_sleep_manual">Manual Entry</string>
+    <string name="settings_sleep_manual_desc">Enter sleep duration and sleep notes manually.</string>
+    <string name="settings_sleep_hc">Health Connect</string>
+    <string name="settings_sleep_hc_desc">Auto-import prior-night SleepSessionRecord duration.</string>
+    <string name="settings_manual_sleep_timing">Manual Sleep Check-in Timing</string>
+    <string name="settings_manual_morning_reminder">Dedicated Morning Reminder</string>
+    <string name="settings_morning_reminder_time">Morning Reminder Time</string>
+    <string name="settings_manual_with_mood">Log alongside daily mood check-in</string>
+    <string name="settings_hc_granted">Health Connect sleep permission granted.</string>
+    <string name="settings_hc_unavailable">Health Connect app is not installed or needs an update.</string>
+    <string name="settings_hc_open">Open Health Connect</string>
+    <string name="settings_mood_reminder_title">Mood Check-in Reminder</string>
+    <string name="settings_reminder_time_label">Reminder Time</string>
+    <string name="settings_notif_denied">Notification permission is required for reminders.</string>
+    <string name="settings_meds_master_title">Medications Master List</string>
+    <string name="settings_meds_active_count">%1$d active configured</string>
+    <string name="settings_export_title">Export Clinical PDF Report</string>
+    <string name="settings_export_subtitle">Monthly, Yearly, or All-Time reports with charts</string>
+    <string name="settings_dynamic_color_title">Material You Dynamic Color</string>
+    <string name="settings_dynamic_color_desc">Adapt theme colors to your wallpaper</string>
+    <string name="settings_privacy_title">Privacy &amp; Android Auto Backup</string>
+    <string name="settings_privacy_desc">100% local SQLite storage with zero cloud accounts. Configured for Android Auto Backup &amp; device transfer.</string>
+
+    <!-- PDF Export Screen -->
+    <string name="export_title">Export PDF Report</string>
+    <string name="export_range_title">Report Time Range</string>
+    <string name="export_monthly">Monthly</string>
+    <string name="export_yearly">Yearly</string>
+    <string name="export_all_time">All-Time (\"Forever\")</string>
+    <string name="export_preview_title">Report Preview</string>
+    <string name="export_preview_count">%1$d logged day(s) included</string>
+    <string name="export_preview_desc">Includes Summary Statistics, Mood Band &amp; Trend charts, and a chronological table of scores, transients, snapshotted medications, and notes.</string>
+    <string name="export_generating">Generating PDF…</string>
+    <string name="export_generate_share">Generate &amp; Share PDF</string>
+</resources>

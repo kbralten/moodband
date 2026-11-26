@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Single-color silhouette for Material You themed icons -->
+    <path
+        android:pathData="M36,41 L36,72 M32.5,41 L39.5,41 M32.5,72 L39.5,72"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.8" />
+    <path
+        android:pathData="M54,34 L54,64 M50.5,34 L57.5,34 M50.5,64 L57.5,64"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.8" />
+    <path
+        android:pathData="M72,42 L72,70 M68.5,42 L75.5,42 M68.5,70 L75.5,70"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.8" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M36,58 C42,58 48,50 54,50 C60,50 66,54 72,54"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.6" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,53.8 A4.2,4.2 0 1,1 35.99,53.8 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,45.8 A4.2,4.2 0 1,1 53.99,45.8 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M72,49.8 A4.2,4.2 0 1,1 71.99,49.8 Z" />
+</vector>

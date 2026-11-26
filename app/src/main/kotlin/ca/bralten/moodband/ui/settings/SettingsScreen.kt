@@ -1,0 +1,735 @@
+package ca.bralten.moodband.ui.settings
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import android.text.format.DateFormat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Medication
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import ca.bralten.moodband.R
+import ca.bralten.moodband.data.health.HealthConnectAvailability
+import ca.bralten.moodband.data.health.HealthConnectSleepRepository
+import ca.bralten.moodband.data.local.UserPreferencesRepository
+import ca.bralten.moodband.data.repository.MedicationRepository
+import ca.bralten.moodband.domain.model.ManualSleepReminderMode
+import ca.bralten.moodband.domain.model.SleepTrackingMode
+import ca.bralten.moodband.domain.model.UserPreferences
+import ca.bralten.moodband.notifications.ReminderScheduler
+import ca.bralten.moodband.ui.common.formatLocalTime
+import java.time.LocalTime
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class SettingsUiState(
+    val preferences: UserPreferences = UserPreferences(),
+    val activeMedicationCount: Int = 0,
+    val healthConnectAvailability: HealthConnectAvailability = HealthConnectAvailability.UNAVAILABLE,
+    val hasHealthConnectPermission: Boolean = false,
+)
+
+class SettingsViewModel(
+    private val preferencesRepository: UserPreferencesRepository,
+    medicationRepository: MedicationRepository,
+    private val healthConnectRepository: HealthConnectSleepRepository,
+    private val reminderScheduler: ReminderScheduler,
+) : ViewModel() {
+
+    private val hcState = MutableStateFlow(
+        healthConnectRepository.getAvailability() to false,
+    )
+
+    val uiState: StateFlow<SettingsUiState> = combine(
+        preferencesRepository.preferences,
+        medicationRepository.observeActiveMedications(),
+        hcState,
+    ) { prefs, meds, (hcAvail, hcPerm) ->
+        SettingsUiState(
+            preferences = prefs,
+            activeMedicationCount = meds.size,
+            healthConnectAvailability = hcAvail,
+            hasHealthConnectPermission = hcPerm,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
+
+    init {
+        refreshHealthConnectStatus()
+    }
+
+    fun refreshHealthConnectStatus() {
+        viewModelScope.launch {
+            val avail = healthConnectRepository.getAvailability()
+            val perm = if (avail == HealthConnectAvailability.AVAILABLE) {
+                healthConnectRepository.hasSleepPermission()
+            } else {
+                false
+            }
+            hcState.value = avail to perm
+        }
+    }
+
+    fun setOvernightCutoff(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setOvernightCutoffMinutes(hour * 60 + minute)
+        }
+    }
+
+    fun setSleepTrackingMode(mode: SleepTrackingMode) {
+        viewModelScope.launch {
+            preferencesRepository.setSleepTrackingMode(mode)
+            val updated = preferencesRepository.getCurrent()
+            reminderScheduler.syncSchedules(updated)
+            if (mode == SleepTrackingMode.HEALTH_CONNECT) {
+                refreshHealthConnectStatus()
+            }
+        }
+    }
+
+    fun setManualSleepReminderMode(mode: ManualSleepReminderMode) {
+        viewModelScope.launch {
+            preferencesRepository.setManualSleepReminderMode(mode)
+            reminderScheduler.syncSchedules(preferencesRepository.getCurrent())
+        }
+    }
+
+    fun setMoodReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setMoodReminderEnabled(enabled)
+            reminderScheduler.syncSchedules(preferencesRepository.getCurrent())
+        }
+    }
+
+    fun setMoodReminderTime(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setMoodReminderTimeMinutes(hour * 60 + minute)
+            reminderScheduler.syncSchedules(preferencesRepository.getCurrent())
+        }
+    }
+
+    fun setSleepReminderTime(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setSleepReminderTimeMinutes(hour * 60 + minute)
+            reminderScheduler.syncSchedules(preferencesRepository.getCurrent())
+        }
+    }
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setDynamicColorEnabled(enabled)
+        }
+    }
+
+    class Factory(
+        private val preferencesRepository: UserPreferencesRepository,
+        private val medicationRepository: MedicationRepository,
+        private val healthConnectRepository: HealthConnectSleepRepository,
+        private val reminderScheduler: ReminderScheduler,
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return SettingsViewModel(
+                preferencesRepository = preferencesRepository,
+                medicationRepository = medicationRepository,
+                healthConnectRepository = healthConnectRepository,
+                reminderScheduler = reminderScheduler,
+            ) as T
+        }
+    }
+}
+
+private enum class ActiveTimePickerTarget {
+    OVERNIGHT_CUTOFF,
+    MOOD_REMINDER,
+    SLEEP_REMINDER,
+}
+
+private enum class PendingNotificationAction {
+    MOOD_REMINDER,
+    MORNING_SLEEP_REMINDER,
+}
+
+@Composable
+fun SettingsScreen(
+    viewModel: SettingsViewModel,
+    healthConnectRepository: HealthConnectSleepRepository,
+    onNavigateToMedications: () -> Unit,
+    onNavigateToExport: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val prefs = state.preferences
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var timePickerTargetName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingNotificationActionName by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val deniedMessage = stringResource(R.string.settings_notif_denied)
+    val openSettingsLabel = stringResource(R.string.action_open_settings)
+
+    fun showNotificationDeniedSnackbar() {
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = deniedMessage,
+                actionLabel = openSettingsLabel,
+                duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+                runCatching { context.startActivity(intent) }
+            }
+        }
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val action = pendingNotificationActionName
+            ?.let { runCatching { PendingNotificationAction.valueOf(it) }.getOrNull() }
+        pendingNotificationActionName = null
+        if (granted) {
+            when (action) {
+                PendingNotificationAction.MOOD_REMINDER -> viewModel.setMoodReminderEnabled(true)
+                PendingNotificationAction.MORNING_SLEEP_REMINDER ->
+                    viewModel.setManualSleepReminderMode(ManualSleepReminderMode.MORNING_REMINDER)
+                null -> Unit
+            }
+        } else {
+            showNotificationDeniedSnackbar()
+        }
+    }
+
+    fun requestNotificationAction(action: PendingNotificationAction, onGrantedImmediately: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                onGrantedImmediately()
+            } else {
+                pendingNotificationActionName = action.name
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            onGrantedImmediately()
+        }
+    }
+
+    val hcPermissionLauncher = rememberLauncherForActivityResult(
+        contract = PermissionController.createRequestPermissionResultContract(),
+    ) {
+        viewModel.refreshHealthConnectStatus()
+    }
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.refreshHealthConnectStatus()
+        onPauseOrDispose {}
+    }
+
+    Scaffold(
+        modifier = modifier,
+        contentWindowInsets = WindowInsets(0),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+    ) { innerPadding ->
+        LazyColumn(
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = innerPadding.calculateTopPadding() + 16.dp,
+                bottom = innerPadding.calculateBottomPadding() + 16.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            // 1. Temporal Rules (Overnight Cutoff)
+            item(key = "cutoff_section") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.settings_cutoff_title), style = MaterialTheme.typography.titleMedium)
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(R.string.settings_cutoff_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { timePickerTargetName = ActiveTimePickerTarget.OVERNIGHT_CUTOFF.name }
+                                .padding(vertical = 6.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.settings_cutoff_time_label),
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                text = formatLocalTime(context, prefs.overnightCutoffTime),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Sleep Tracking Mode (3 mutually exclusive modes)
+            item(key = "sleep_mode_section") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Bedtime, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.settings_sleep_mode_title), style = MaterialTheme.typography.titleMedium)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Column(modifier = Modifier.selectableGroup()) {
+                            SleepModeOptionRow(
+                                title = stringResource(R.string.settings_sleep_disabled),
+                                subtitle = stringResource(R.string.settings_sleep_disabled_desc),
+                                selected = prefs.sleepTrackingMode == SleepTrackingMode.DISABLED,
+                                onClick = { viewModel.setSleepTrackingMode(SleepTrackingMode.DISABLED) },
+                                tag = "sleep_mode_disabled",
+                            )
+                            SleepModeOptionRow(
+                                title = stringResource(R.string.settings_sleep_manual),
+                                subtitle = stringResource(R.string.settings_sleep_manual_desc),
+                                selected = prefs.sleepTrackingMode == SleepTrackingMode.MANUAL,
+                                onClick = { viewModel.setSleepTrackingMode(SleepTrackingMode.MANUAL) },
+                                tag = "sleep_mode_manual",
+                            )
+                            SleepModeOptionRow(
+                                title = stringResource(R.string.settings_sleep_hc),
+                                subtitle = stringResource(R.string.settings_sleep_hc_desc),
+                                selected = prefs.sleepTrackingMode == SleepTrackingMode.HEALTH_CONNECT,
+                                onClick = { viewModel.setSleepTrackingMode(SleepTrackingMode.HEALTH_CONNECT) },
+                                tag = "sleep_mode_hc",
+                            )
+                        }
+
+                        if (prefs.sleepTrackingMode == SleepTrackingMode.MANUAL) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            Text(
+                                text = stringResource(R.string.settings_manual_sleep_timing),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Column(modifier = Modifier.selectableGroup()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .selectable(
+                                            selected = prefs.manualSleepReminderMode == ManualSleepReminderMode.MORNING_REMINDER,
+                                            onClick = {
+                                                requestNotificationAction(PendingNotificationAction.MORNING_SLEEP_REMINDER) {
+                                                    viewModel.setManualSleepReminderMode(ManualSleepReminderMode.MORNING_REMINDER)
+                                                }
+                                            },
+                                            role = Role.RadioButton,
+                                        )
+                                        .padding(vertical = 8.dp),
+                                ) {
+                                    RadioButton(
+                                        selected = prefs.manualSleepReminderMode == ManualSleepReminderMode.MORNING_REMINDER,
+                                        onClick = null,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.settings_manual_morning_reminder), modifier = Modifier.weight(1f))
+                                }
+                                if (prefs.manualSleepReminderMode == ManualSleepReminderMode.MORNING_REMINDER) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { timePickerTargetName = ActiveTimePickerTarget.SLEEP_REMINDER.name }
+                                            .padding(start = 48.dp, top = 4.dp, bottom = 6.dp),
+                                    ) {
+                                        Text(
+                                            stringResource(R.string.settings_morning_reminder_time),
+                                            modifier = Modifier.weight(1f),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                        Text(
+                                            text = formatLocalTime(context, prefs.sleepReminderTime),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .selectable(
+                                            selected = prefs.manualSleepReminderMode == ManualSleepReminderMode.WITH_MOOD_CHECKIN,
+                                            onClick = {
+                                                viewModel.setManualSleepReminderMode(ManualSleepReminderMode.WITH_MOOD_CHECKIN)
+                                            },
+                                            role = Role.RadioButton,
+                                        )
+                                        .padding(vertical = 8.dp),
+                                ) {
+                                    RadioButton(
+                                        selected = prefs.manualSleepReminderMode == ManualSleepReminderMode.WITH_MOOD_CHECKIN,
+                                        onClick = null,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.settings_manual_with_mood), modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+
+                        if (prefs.sleepTrackingMode == SleepTrackingMode.HEALTH_CONNECT) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            when (state.healthConnectAvailability) {
+                                HealthConnectAvailability.AVAILABLE -> {
+                                    if (state.hasHealthConnectPermission) {
+                                        Text(
+                                            text = stringResource(R.string.settings_hc_granted),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    } else {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                hcPermissionLauncher.launch(healthConnectRepository.requiredPermissions)
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(stringResource(R.string.log_grant_hc_permission))
+                                        }
+                                    }
+                                }
+                                HealthConnectAvailability.UPDATE_REQUIRED,
+                                HealthConnectAvailability.UNAVAILABLE -> {
+                                    Text(
+                                        text = stringResource(R.string.settings_hc_unavailable),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(healthConnectRepository.buildHealthConnectInstallOrSettingsIntent())
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(stringResource(R.string.settings_hc_open))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Mood Check-in Reminder
+            item(key = "mood_reminder_section") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                stringResource(R.string.settings_mood_reminder_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Switch(
+                                checked = prefs.moodReminderEnabled,
+                                onCheckedChange = { wantEnabled ->
+                                    if (wantEnabled) {
+                                        requestNotificationAction(PendingNotificationAction.MOOD_REMINDER) {
+                                            viewModel.setMoodReminderEnabled(true)
+                                        }
+                                    } else {
+                                        viewModel.setMoodReminderEnabled(false)
+                                    }
+                                },
+                            )
+                        }
+                        if (prefs.moodReminderEnabled) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { timePickerTargetName = ActiveTimePickerTarget.MOOD_REMINDER.name }
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                Text(stringResource(R.string.settings_reminder_time_label), modifier = Modifier.weight(1f))
+                                Text(
+                                    text = formatLocalTime(context, prefs.moodReminderTime),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Medications & Export Navigation Rows
+            item(key = "meds_and_export") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onNavigateToMedications)
+                                .padding(16.dp),
+                        ) {
+                            Icon(Icons.Outlined.Medication, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(stringResource(R.string.settings_meds_master_title), style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = stringResource(R.string.settings_meds_active_count, state.activeMedicationCount),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                        HorizontalDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onNavigateToExport)
+                                .padding(16.dp),
+                        ) {
+                            Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(stringResource(R.string.settings_export_title), style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = stringResource(R.string.settings_export_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                    }
+                }
+            }
+
+            // 5. Appearance & Local Backup Info
+            item(key = "appearance_and_backup") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.settings_dynamic_color_title), style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = stringResource(R.string.settings_dynamic_color_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = prefs.dynamicColorEnabled,
+                                    onCheckedChange = { viewModel.setDynamicColorEnabled(it) },
+                                )
+                            }
+                            HorizontalDivider()
+                        }
+                        Row(verticalAlignment = Alignment.Top) {
+                            Icon(Icons.Outlined.Backup, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(stringResource(R.string.settings_privacy_title), style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = stringResource(R.string.settings_privacy_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val timePickerTarget = timePickerTargetName
+        ?.let { runCatching { ActiveTimePickerTarget.valueOf(it) }.getOrNull() }
+    timePickerTarget?.let { target ->
+        val initialTime: LocalTime = when (target) {
+            ActiveTimePickerTarget.OVERNIGHT_CUTOFF -> prefs.overnightCutoffTime
+            ActiveTimePickerTarget.MOOD_REMINDER -> prefs.moodReminderTime
+            ActiveTimePickerTarget.SLEEP_REMINDER -> prefs.sleepReminderTime
+        }
+        val title = when (target) {
+            ActiveTimePickerTarget.OVERNIGHT_CUTOFF -> "Set Overnight Cutoff"
+            ActiveTimePickerTarget.MOOD_REMINDER -> "Set Mood Reminder Time"
+            ActiveTimePickerTarget.SLEEP_REMINDER -> "Set Morning Sleep Reminder"
+        }
+        TimePickerDialog(
+            title = title,
+            initialHour = initialTime.hour,
+            initialMinute = initialTime.minute,
+            is24Hour = DateFormat.is24HourFormat(context),
+            onDismiss = { timePickerTargetName = null },
+            onConfirm = { hour, minute ->
+                when (target) {
+                    ActiveTimePickerTarget.OVERNIGHT_CUTOFF -> viewModel.setOvernightCutoff(hour, minute)
+                    ActiveTimePickerTarget.MOOD_REMINDER -> viewModel.setMoodReminderTime(hour, minute)
+                    ActiveTimePickerTarget.SLEEP_REMINDER -> viewModel.setSleepReminderTime(hour, minute)
+                }
+                timePickerTargetName = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun SleepModeOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    tag: String,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(
+                selected = selected,
+                onClick = onClick,
+                role = Role.RadioButton,
+            )
+            .padding(vertical = 6.dp)
+            .testTag(tag),
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TimePickerDialog(
+    title: String,
+    initialHour: Int,
+    initialMinute: Int,
+    is24Hour: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit,
+) {
+    val pickerState = rememberTimePickerState(
+        initialHour = initialHour,
+        initialMinute = initialMinute,
+        is24Hour = is24Hour,
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { TimePicker(state = pickerState) },
+        confirmButton = {
+            Button(onClick = { onConfirm(pickerState.hour, pickerState.minute) }) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}

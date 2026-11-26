@@ -1,0 +1,137 @@
+package ca.bralten.moodband.domain.model
+
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.YearMonth
+
+enum class SleepTrackingMode {
+  DISABLED,
+  MANUAL,
+  HEALTH_CONNECT,
+}
+
+enum class ManualSleepReminderMode {
+  MORNING_REMINDER,
+  WITH_MOOD_CHECKIN,
+}
+
+enum class SleepSource {
+  NONE,
+  MANUAL,
+  HEALTH_CONNECT,
+}
+
+enum class DoseType {
+  SCHEDULED,
+  PRN,
+}
+
+enum class AnalyticsWindow(val label: String, val daysBack: Long?) {
+  DAYS_7("7D", 7L),
+  DAYS_30("30D", 30L),
+  DAYS_90("90D", 90L),
+  YEAR_1("1Y", 365L),
+  ALL_TIME("All Time", null),
+}
+
+sealed interface PdfExportRange {
+  data class Monthly(val yearMonth: YearMonth) : PdfExportRange
+
+  data class Yearly(val year: Int) : PdfExportRange
+
+  data object AllTime : PdfExportRange
+}
+
+data class MedicationMaster(
+  val id: Long = 0L,
+  val name: String,
+  val unit: String,
+  val isScheduled: Boolean,
+  val scheduledDefaultDose: Double?,
+  val scheduledDefaultNote: String,
+  val isPrn: Boolean,
+  val prnSingleDose: Double?,
+  val sortOrder: Int = 0,
+  val isArchived: Boolean = false,
+)
+
+data class PreviouslyLoggedMedication(
+  val name: String,
+  val unit: String,
+)
+
+data class DailyMedicationLog(
+  val id: Long = 0L,
+  val entryDate: LocalDate,
+  val masterMedicationId: Long?,
+  val medicationNameSnapshot: String,
+  val unitSnapshot: String,
+  val doseType: DoseType,
+  val taken: Boolean,
+  val totalDose: Double,
+  val prnDoseCount: Int,
+  val timingNote: String,
+)
+
+data class DailyLog(
+  val date: LocalDate,
+  val baselineMood: Int?,
+  val transientHigh: Int?,
+  val transientLow: Int?,
+  val dailyNote: String,
+  val sleepMinutes: Int?,
+  val sleepSource: SleepSource,
+  val sleepNote: String,
+  val medicationLogs: List<DailyMedicationLog> = emptyList(),
+  val createdAtEpochMillis: Long = 0L,
+  val updatedAtEpochMillis: Long = 0L,
+)
+
+data class UserPreferences(
+  val overnightCutoffMinutes: Int = 6 * 60,
+  val sleepTrackingMode: SleepTrackingMode = SleepTrackingMode.MANUAL,
+  val manualSleepReminderMode: ManualSleepReminderMode = ManualSleepReminderMode.WITH_MOOD_CHECKIN,
+  val moodReminderEnabled: Boolean = false,
+  val moodReminderTimeMinutes: Int = 20 * 60,
+  val sleepReminderTimeMinutes: Int = 8 * 60,
+  val dynamicColorEnabled: Boolean = true,
+) {
+  val overnightCutoffTime: LocalTime
+    get() = LocalTime.of(overnightCutoffMinutes / 60, overnightCutoffMinutes % 60)
+
+  val moodReminderTime: LocalTime
+    get() = LocalTime.of(moodReminderTimeMinutes / 60, moodReminderTimeMinutes % 60)
+
+  val sleepReminderTime: LocalTime
+    get() = LocalTime.of(sleepReminderTimeMinutes / 60, sleepReminderTimeMinutes % 60)
+}
+
+data class AnalyticsSummary(
+  val totalLoggedDays: Int,
+  val loggedMoodDays: Int,
+  val meanBaselineMood: Double?,
+  val highestMoodScore: Int?,
+  val lowestMoodScore: Int?,
+  val daysWithTransients: Int,
+  val transientFrequencyPercent: Double?,
+  val meanTransientAmplitude: Double?,
+  val maxTransientAmplitude: Int?,
+  val loggedSleepDays: Int,
+  val averageSleepMinutes: Double?,
+  val scheduledDosesTotal: Int,
+  val scheduledDosesTaken: Int,
+  val adherencePercent: Double?,
+  val prnTotalEvents: Int,
+  val prnDaysCount: Int,
+)
+
+data class ChartDayPoint(
+  val date: LocalDate,
+  val baselineMood: Int?,
+  val transientHigh: Int?,
+  val transientLow: Int?,
+  val sleepMinutes: Int?,
+  val scheduledTotal: Int,
+  val scheduledTaken: Int,
+  val prnDoseEvents: Int,
+)
