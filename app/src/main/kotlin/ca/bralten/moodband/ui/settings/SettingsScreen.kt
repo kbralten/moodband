@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -80,6 +81,7 @@ import ca.bralten.moodband.data.health.HealthConnectSleepRepository
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MedicationRepository
 import ca.bralten.moodband.domain.model.ManualSleepReminderMode
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.domain.model.UserPreferences
 import ca.bralten.moodband.notifications.ReminderScheduler
@@ -223,6 +225,7 @@ private enum class PendingNotificationAction {
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     healthConnectRepository: HealthConnectSleepRepository,
+    onNavigateToIndicators: () -> Unit = {},
     onNavigateToMedications: () -> Unit,
     onNavigateToExport: () -> Unit,
     modifier: Modifier = Modifier,
@@ -554,10 +557,39 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Medications & Export Navigation Rows
+            // 4. Orthogonal Indicators, Medications & Export Navigation Rows
             item(key = "meds_and_export") {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onNavigateToIndicators)
+                                .padding(16.dp)
+                                .testTag("settings_indicators_row"),
+                        ) {
+                            Icon(Icons.Outlined.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(stringResource(R.string.settings_indicators_title), style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = if (prefs.enabledIndicators.isEmpty()) {
+                                        stringResource(R.string.settings_indicators_none_enabled)
+                                    } else {
+                                        stringResource(
+                                            R.string.settings_indicators_active_count,
+                                            prefs.enabledIndicators.size,
+                                            OrthogonalIndicator.entries.size,
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                        HorizontalDivider()
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier

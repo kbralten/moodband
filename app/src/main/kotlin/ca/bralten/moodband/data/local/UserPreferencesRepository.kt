@@ -7,8 +7,10 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import ca.bralten.moodband.domain.model.ManualSleepReminderMode
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.domain.model.UserPreferences
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +30,7 @@ class UserPreferencesRepository(private val context: Context) {
         val MOOD_REMINDER_TIME_MINUTES = intPreferencesKey("mood_reminder_time_minutes")
         val SLEEP_REMINDER_TIME_MINUTES = intPreferencesKey("sleep_reminder_time_minutes")
         val DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
+        val ENABLED_INDICATORS = stringSetPreferencesKey("enabled_indicators")
     }
 
     val preferences: Flow<UserPreferences> = context.moodbandDataStore.data.map { prefs ->
@@ -39,6 +42,11 @@ class UserPreferencesRepository(private val context: Context) {
             ?.let { runCatching { ManualSleepReminderMode.valueOf(it) }.getOrNull() }
             ?: ManualSleepReminderMode.WITH_MOOD_CHECKIN
 
+        val enabledIndicators = prefs[Keys.ENABLED_INDICATORS]
+            .orEmpty()
+            .mapNotNull { OrthogonalIndicator.fromKey(it) }
+            .toSet()
+
         UserPreferences(
             overnightCutoffMinutes = (prefs[Keys.OVERNIGHT_CUTOFF_MINUTES] ?: 6 * 60).coerceIn(0, 23 * 60 + 59),
             sleepTrackingMode = sleepMode,
@@ -47,6 +55,7 @@ class UserPreferencesRepository(private val context: Context) {
             moodReminderTimeMinutes = (prefs[Keys.MOOD_REMINDER_TIME_MINUTES] ?: 20 * 60).coerceIn(0, 23 * 60 + 59),
             sleepReminderTimeMinutes = (prefs[Keys.SLEEP_REMINDER_TIME_MINUTES] ?: 8 * 60).coerceIn(0, 23 * 60 + 59),
             dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR_ENABLED] ?: true,
+            enabledIndicators = enabledIndicators,
         )
     }
 
@@ -78,5 +87,23 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setDynamicColorEnabled(enabled: Boolean) {
         context.moodbandDataStore.edit { it[Keys.DYNAMIC_COLOR_ENABLED] = enabled }
+    }
+
+    suspend fun setIndicatorEnabled(indicator: OrthogonalIndicator, enabled: Boolean) {
+        context.moodbandDataStore.edit { prefs ->
+            val current = prefs[Keys.ENABLED_INDICATORS].orEmpty().toMutableSet()
+            if (enabled) {
+                current.add(indicator.name)
+            } else {
+                current.remove(indicator.name)
+            }
+            prefs[Keys.ENABLED_INDICATORS] = current
+        }
+    }
+
+    suspend fun setEnabledIndicators(indicators: Set<OrthogonalIndicator>) {
+        context.moodbandDataStore.edit { prefs ->
+            prefs[Keys.ENABLED_INDICATORS] = indicators.map { it.name }.toSet()
+        }
     }
 }

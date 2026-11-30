@@ -4,6 +4,8 @@ import ca.bralten.moodband.domain.model.AnalyticsSummary
 import ca.bralten.moodband.domain.model.ChartDayPoint
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.IndicatorIncidence
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 
 object AnalyticsCalculator {
   fun summarize(entries: List<DailyLog>): AnalyticsSummary {
@@ -65,6 +67,26 @@ object AnalyticsCalculator {
     val prnTotalEvents = prnLogsPerDay.sum()
     val prnDaysCount = prnLogsPerDay.count { it > 0 }
 
+    val daysWithAnyIndicator = entries.count { entry ->
+      entry.indicatorScores.values.any { it in 1..OrthogonalIndicator.MAX_SEVERITY }
+    }
+    val indicatorIncidences = LinkedHashMap<OrthogonalIndicator, IndicatorIncidence>()
+    for (indicator in OrthogonalIndicator.entries) {
+      val presentScores = entries.mapNotNull { entry ->
+        entry.indicatorScores[indicator]?.takeIf { it in 1..OrthogonalIndicator.MAX_SEVERITY }
+      }
+      if (presentScores.isNotEmpty()) {
+        indicatorIncidences[indicator] = IndicatorIncidence(
+          indicator = indicator,
+          daysPresent = presentScores.size,
+          moderateOrSevereDays = presentScores.count { it >= 2 },
+          severeDays = presentScores.count { it == 3 },
+          maxSeverity = presentScores.max(),
+          meanSeverityWhenPresent = presentScores.average(),
+        )
+      }
+    }
+
     return AnalyticsSummary(
       totalLoggedDays = entries.size,
       loggedMoodDays = moodEntries.size,
@@ -82,6 +104,8 @@ object AnalyticsCalculator {
       adherencePercent = adherencePct,
       prnTotalEvents = prnTotalEvents,
       prnDaysCount = prnDaysCount,
+      daysWithAnyIndicator = daysWithAnyIndicator,
+      indicatorIncidences = indicatorIncidences,
     )
   }
 
@@ -102,6 +126,7 @@ object AnalyticsCalculator {
           scheduledTotal = scheduled.size,
           scheduledTaken = scheduled.count { it.taken },
           prnDoseEvents = prnEvents,
+          indicatorScores = entry.indicatorScores.filterValues { it in 1..OrthogonalIndicator.MAX_SEVERITY },
         )
       }
   }

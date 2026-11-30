@@ -148,7 +148,22 @@
     <string name="insights_stat_no_swings">No swings logged</string>
     <string name="insights_stat_med_adherence">Med Adherence</string>
     <string name="insights_stat_avg_sleep">Average Sleep Duration</string>
+    <string name="insights_stat_indicators_title">Orthogonal Indicators</string>
     <string name="insights_export_pdf_cta">Export Clinician PDF Report</string>
+
+    <!-- Orthogonal Indicators -->
+    <string name="indicators_settings_title">Orthogonal Indicators</string>
+    <string name="indicators_intro_title">Opt-In State &amp; Symptom Library</string>
+    <string name="indicators_intro_body">Enable only the indicators relevant to your personal patterns. Active indicators default to 0 (None) on your daily check-in so a baseline day takes zero extra taps.</string>
+    <string name="indicators_intro_lenses">Ratings use a 0–3 severity scale across two lenses: Functional Impact (day-to-day interference) and Urgency / Subjective Distress (internal pressure even while outwardly functional).</string>
+    <string name="indicators_scale_anchors_label">Scale anchors (0–3)</string>
+    <string name="settings_indicators_title">Orthogonal Indicators</string>
+    <string name="settings_indicators_none_enabled">None enabled (opt-in catalog)</string>
+    <string name="settings_indicators_active_count">%1$d of %2$d enabled</string>
+    <string name="log_indicators_title">State &amp; Symptom Indicators</string>
+    <string name="log_indicators_hint">Defaults to 0 (None). Tap 1–3 only for indicators present today.</string>
+    <string name="log_indicators_inactive_badge">Inactive</string>
+    <string name="cd_indicator_info">About %1$s</string>
 
     <!-- Settings Screen -->
     <string name="settings_cutoff_title">Overnight Cutoff</string>
@@ -188,7 +203,7 @@
     <string name="export_all_time">All-Time (\"Forever\")</string>
     <string name="export_preview_title">Report Preview</string>
     <string name="export_preview_count">%1$d logged day(s) included</string>
-    <string name="export_preview_desc">Includes Summary Statistics, Mood Band &amp; Trend charts, and a chronological table of scores, transients, snapshotted medications, and notes.</string>
+    <string name="export_preview_desc">Includes Summary Statistics, Mood Band &amp; Trend charts, active Orthogonal Indicators, and a chronological table of scores, transients, snapshotted medications, and notes.</string>
     <string name="export_generating">Generating PDF…</string>
     <string name="export_generate_share">Generate &amp; Share PDF</string>
 </resources>

@@ -9,6 +9,7 @@ import androidx.room.Update
 import androidx.room.Upsert
 import ca.bralten.moodband.data.local.entity.DailyEntryEntity
 import ca.bralten.moodband.data.local.entity.DailyEntryWithMedications
+import ca.bralten.moodband.data.local.entity.DailyIndicatorLogEntity
 import ca.bralten.moodband.data.local.entity.DailyMedicationLogEntity
 import ca.bralten.moodband.data.local.entity.MedicationMasterEntity
 import kotlinx.coroutines.flow.Flow
@@ -48,15 +49,26 @@ interface DailyLogDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMedLogs(logs: List<DailyMedicationLogEntity>)
 
+    @Query("DELETE FROM daily_indicator_logs WHERE entryDate = :date")
+    suspend fun deleteIndicatorLogsForDate(date: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertIndicatorLogs(logs: List<DailyIndicatorLogEntity>)
+
     @Transaction
     suspend fun saveFullDailyLog(
         entry: DailyEntryEntity,
         medLogs: List<DailyMedicationLogEntity>,
+        indicatorLogs: List<DailyIndicatorLogEntity> = emptyList(),
     ) {
         upsertEntry(entry)
         deleteMedLogsForDate(entry.date)
         if (medLogs.isNotEmpty()) {
             insertMedLogs(medLogs)
+        }
+        deleteIndicatorLogsForDate(entry.date)
+        if (indicatorLogs.isNotEmpty()) {
+            insertIndicatorLogs(indicatorLogs)
         }
     }
 

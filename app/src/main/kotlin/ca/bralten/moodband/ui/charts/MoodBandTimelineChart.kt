@@ -6,6 +6,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.bralten.moodband.domain.model.ChartDayPoint
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.ui.theme.LocalChartPalette
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -39,20 +42,23 @@ import kotlin.math.abs
 
 private val tooltipDateFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault())
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MoodBandTimelineChart(
     points: List<ChartDayPoint>,
     showSleepSubplot: Boolean,
+    activeIndicators: List<OrthogonalIndicator> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalChartPalette.current
     val density = LocalDensity.current
     var selectedIndex by remember(points) { mutableStateOf<Int?>(null) }
     val normalizedXs = remember(points) { computeNormalizedXPositions(points.map { it.date }) }
+    val leftPadDp = if (activeIndicators.isNotEmpty()) HEATMAP_CHART_LEFT_PAD_DP else DEFAULT_CHART_LEFT_PAD_DP
 
     fun resolveTappedIndex(tapX: Float, widthPx: Float): Int? {
         if (points.isEmpty() || normalizedXs.isEmpty()) return null
-        val leftPad = with(density) { 36.dp.toPx() }
+        val leftPad = with(density) { leftPadDp.dp.toPx() }
         val rightPad = with(density) { 14.dp.toPx() }
         val plotWidth = (widthPx - leftPad - rightPad).coerceAtLeast(1f)
         if (points.size == 1) return 0
@@ -60,7 +66,7 @@ fun MoodBandTimelineChart(
         return normalizedXs.indices.minByOrNull { abs(normalizedXs[it] - norm) }
     }
 
-    val chartAccessibilitySummary = remember(points, showSleepSubplot) {
+    val chartAccessibilitySummary = remember(points, showSleepSubplot, activeIndicators) {
         if (points.isEmpty()) {
             "Mood trend chart with no entries."
         } else {
@@ -69,6 +75,7 @@ fun MoodBandTimelineChart(
             buildString {
                 append("Mood band chart spanning ${points.first().date} to ${points.last().date} with $moodCount logged mood day(s)")
                 if (showSleepSubplot) append(" and $sleepCount sleep night(s)")
+                if (activeIndicators.isNotEmpty()) append(" and ${activeIndicators.size} orthogonal indicator row(s)")
                 append(".")
             }
         }
@@ -138,6 +145,15 @@ fun MoodBandTimelineChart(
                         text = moodText,
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    val indicatorSummary = OrthogonalIndicator.formatDaySummary(selected.indicatorScores)
+                    if (indicatorSummary.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Indicators: $indicatorSummary",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
                 }
             }
         }
@@ -146,7 +162,7 @@ fun MoodBandTimelineChart(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(210.dp)
-                .pointerInput(points) {
+                .pointerInput(points, leftPadDp) {
                     detectTapGestures { offset ->
                         val idx = resolveTappedIndex(offset.x, size.width.toFloat())
                         selectedIndex = if (selectedIndex == idx) null else idx
@@ -157,8 +173,40 @@ fun MoodBandTimelineChart(
                 points = points,
                 palette = palette,
                 selectedIndex = selectedIndex,
-                showDateLabels = !showSleepSubplot,
+                showDateLabels = !showSleepSubplot && activeIndicators.isEmpty(),
+                leftPadDp = leftPadDp,
             )
+        }
+
+        if (activeIndicators.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Orthogonal Indicators (0–3)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = leftPadDp.dp, bottom = 2.dp),
+            )
+            val heatmapHeightDp = (activeIndicators.size * 18 + if (!showSleepSubplot) 24 else 8).dp
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(heatmapHeightDp)
+                    .pointerInput(points, leftPadDp) {
+                        detectTapGestures { offset ->
+                            val idx = resolveTappedIndex(offset.x, size.width.toFloat())
+                            selectedIndex = if (selectedIndex == idx) null else idx
+                        }
+                    },
+            ) {
+                drawIndicatorHeatmapTrack(
+                    points = points,
+                    indicators = activeIndicators,
+                    palette = palette,
+                    selectedIndex = selectedIndex,
+                    showDateLabels = !showSleepSubplot,
+                    leftPadDp = leftPadDp,
+                )
+            }
         }
 
         if (showSleepSubplot) {
@@ -167,13 +215,13 @@ fun MoodBandTimelineChart(
                 text = "Sleep Duration (Wake-Up Day)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 36.dp, bottom = 2.dp),
+                modifier = Modifier.padding(start = leftPadDp.dp, bottom = 2.dp),
             )
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(105.dp)
-                    .pointerInput(points) {
+                    .pointerInput(points, leftPadDp) {
                         detectTapGestures { offset ->
                             val idx = resolveTappedIndex(offset.x, size.width.toFloat())
                             selectedIndex = if (selectedIndex == idx) null else idx
@@ -185,6 +233,7 @@ fun MoodBandTimelineChart(
                     palette = palette,
                     selectedIndex = selectedIndex,
                     showDateLabels = true,
+                    leftPadDp = leftPadDp,
                 )
             }
         }
@@ -195,7 +244,7 @@ fun MoodBandTimelineChart(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(34.dp)
-                    .pointerInput(points) {
+                    .pointerInput(points, leftPadDp) {
                         detectTapGestures { offset ->
                             val idx = resolveTappedIndex(offset.x, size.width.toFloat())
                             selectedIndex = if (selectedIndex == idx) null else idx
@@ -206,15 +255,16 @@ fun MoodBandTimelineChart(
                     points = points,
                     palette = palette,
                     selectedIndex = selectedIndex,
+                    leftPadDp = leftPadDp,
                 )
             }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             LegendDot(color = palette.baselineDot, label = "Baseline")
             LegendDot(color = palette.whiskerHigh, label = "High Swing")
@@ -223,6 +273,12 @@ fun MoodBandTimelineChart(
                 LegendDot(color = palette.sleepBar, label = "Sleep")
             }
             LegendDot(color = palette.medPrnMarker, label = "PRN")
+            if (activeIndicators.isNotEmpty()) {
+                LegendDot(color = palette.heatmapLevel0, label = "0")
+                LegendDot(color = palette.heatmapLevel1, label = "1")
+                LegendDot(color = palette.heatmapLevel2, label = "2")
+                LegendDot(color = palette.heatmapLevel3, label = "3")
+            }
         }
     }
 }

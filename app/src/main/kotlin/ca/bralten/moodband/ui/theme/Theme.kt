@@ -86,7 +86,18 @@ data class ChartPalette(
     val medMissed: Color,
     val medPrnMarker: Color,
     val selectionHighlight: Color,
+    val heatmapLevel0: Color,
+    val heatmapLevel1: Color,
+    val heatmapLevel2: Color,
+    val heatmapLevel3: Color,
 ) {
+    fun heatmapColor(severity: Int): Color = when {
+        severity <= 0 -> heatmapLevel0
+        severity == 1 -> heatmapLevel1
+        severity == 2 -> heatmapLevel2
+        else -> heatmapLevel3
+    }
+
     companion object {
         fun light(): ChartPalette = ChartPalette(
             background = Color.Transparent,
@@ -105,6 +116,10 @@ data class ChartPalette(
             medMissed = Color(0xFFC62828),
             medPrnMarker = MoodbandSemanticColors.MedPrnLight,
             selectionHighlight = PrimaryLight.copy(alpha = 0.14f),
+            heatmapLevel0 = Color(0xFFE6ECEE),
+            heatmapLevel1 = Color(0xFFE9B949),
+            heatmapLevel2 = Color(0xFFD96B27),
+            heatmapLevel3 = Color(0xFFB3261E),
         )
 
         fun dark(): ChartPalette = ChartPalette(
@@ -124,6 +139,10 @@ data class ChartPalette(
             medMissed = Color(0xFFFF7A70),
             medPrnMarker = MoodbandSemanticColors.MedPrnDark,
             selectionHighlight = PrimaryDark.copy(alpha = 0.20f),
+            heatmapLevel0 = Color(0xFF232B2E),
+            heatmapLevel1 = Color(0xFFD4A742),
+            heatmapLevel2 = Color(0xFFE8864A),
+            heatmapLevel3 = Color(0xFFE5534B),
         )
 
         fun print(): ChartPalette = ChartPalette(
@@ -143,6 +162,10 @@ data class ChartPalette(
             medMissed = Color(0xFFB3261E),
             medPrnMarker = Color(0xFFBF5A24),
             selectionHighlight = Color.Transparent,
+            heatmapLevel0 = Color(0xFFEEF2F4),
+            heatmapLevel1 = Color(0xFFE6B54C),
+            heatmapLevel2 = Color(0xFFD46324),
+            heatmapLevel3 = Color(0xFFAE2019),
         )
     }
 }

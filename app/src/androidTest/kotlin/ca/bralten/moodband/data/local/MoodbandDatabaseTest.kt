@@ -2,6 +2,9 @@ package ca.bralten.moodband.data.local
 
 import android.content.Context
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import ca.bralten.moodband.data.repository.MedicationRepository
@@ -10,6 +13,7 @@ import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
 import java.time.Clock
 import java.time.Instant
@@ -157,5 +161,123 @@ class MoodbandDatabaseTest {
         val history = logRepo.observeLoggedMedicationHistory().first()
         assertEquals(2, history.size)
         assertEquals(setOf("Melatonin", "Magnesium"), history.map { it.name }.toSet())
+    }
+
+    @Test
+    fun orthogonalIndicatorsPersistUpdateZeroAndCascadeDelete() = runBlocking {
+        val logDate = LocalDate.of(2026, 11, 22)
+        logRepo.saveDailyLog(
+            DailyLog(
+                date = logDate,
+                baselineMood = 50,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "Baseline mood but trapped",
+                sleepMinutes = null,
+                sleepSource = SleepSource.NONE,
+                sleepNote = "",
+                indicatorScores = mapOf(
+                    OrthogonalIndicator.TRAPPED_PANICKED to 2,
+                    OrthogonalIndicator.SPIRALING_RUMINATION to 3,
+                    OrthogonalIndicator.ANXIETY to 0,
+                ),
+            ),
+        )
+
+        val loaded = logRepo.getLogForDate(logDate)!!
+        assertEquals(
+            mapOf(
+                OrthogonalIndicator.TRAPPED_PANICKED to 2,
+                OrthogonalIndicator.SPIRALING_RUMINATION to 3,
+            ),
+            loaded.indicatorScores,
+        )
+
+        // Setting an indicator back to 0 removes it from persisted indicator rows
+        logRepo.saveDailyLog(
+            loaded.copy(
+                indicatorScores = mapOf(
+                    OrthogonalIndicator.TRAPPED_PANICKED to 0,
+                    OrthogonalIndicator.SPIRALING_RUMINATION to 1,
+                ),
+            ),
+        )
+        val updated = logRepo.getLogForDate(logDate)!!
+        assertEquals(mapOf(OrthogonalIndicator.SPIRALING_RUMINATION to 1), updated.indicatorScores)
+
+        // Deleting daily entry cascades to daily_indicator_logs
+        logRepo.deleteDailyLog(logDate)
+        val cursor = db.openHelper.readableDatabase.query(
+            "SELECT COUNT(*) FROM daily_indicator_logs WHERE entryDate = ?",
+            arrayOf(logDate.toString()),
+        )
+        cursor.use {
+            it.moveToFirst()
+            assertEquals(0, it.getInt(0))
+        }
+    }
+
+    @Test
+    fun migration1To2PreservesExistingEntriesAndSupportsIndicators() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_test_${System.nanoTime()}.db"
+        try {
+            val helper = FrameworkSQLiteOpenHelperFactory().create(
+                SupportSQLiteOpenHelper.Configuration.builder(context)
+                    .name(dbName)
+                    .callback(
+                        object : SupportSQLiteOpenHelper.Callback(1) {
+                            override fun onCreate(db: SupportSQLiteDatabase) {
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_entries` (`date` TEXT NOT NULL, `baselineMood` INTEGER, `transientHigh` INTEGER, `transientLow` INTEGER, `dailyNote` TEXT NOT NULL, `sleepMinutes` INTEGER, `sleepSource` TEXT NOT NULL, `sleepNote` TEXT NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`date`))",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `medication_masters` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `unit` TEXT NOT NULL, `isScheduled` INTEGER NOT NULL, `scheduledDefaultDose` REAL, `scheduledDefaultNote` TEXT NOT NULL, `isPrn` INTEGER NOT NULL, `prnSingleDose` REAL, `sortOrder` INTEGER NOT NULL, `isArchived` INTEGER NOT NULL)",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_medication_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `entryDate` TEXT NOT NULL, `masterMedicationId` INTEGER, `medicationNameSnapshot` TEXT NOT NULL, `unitSnapshot` TEXT NOT NULL, `doseType` TEXT NOT NULL, `taken` INTEGER NOT NULL, `totalDose` REAL NOT NULL, `prnDoseCount` INTEGER NOT NULL, `timingNote` TEXT NOT NULL, FOREIGN KEY(`entryDate`) REFERENCES `daily_entries`(`date`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_daily_medication_logs_entryDate` ON `daily_medication_logs` (`entryDate`)",
+                                )
+                                db.execSQL(
+                                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_daily_medication_logs_entryDate_masterMedicationId_doseType` ON `daily_medication_logs` (`entryDate`, `masterMedicationId`, `doseType`)",
+                                )
+                                db.execSQL(
+                                    "INSERT INTO `daily_entries` VALUES ('2026-11-19', 50, NULL, NULL, 'Before migration', 420, 'MANUAL', '', 1000, 1000)",
+                                )
+                            }
+
+                            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                        },
+                    )
+                    .build(),
+            )
+            helper.writableDatabase.close()
+
+            val migratedDb = Room.databaseBuilder(context, MoodbandDatabase::class.java, dbName)
+                .addMigrations(MoodbandDatabase.MIGRATION_1_2)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                val migratedRepo = MoodLogRepository(migratedDb.dailyLogDao(), fixedClock)
+                val existing = migratedRepo.getLogForDate(LocalDate.of(2026, 11, 19))!!
+                assertEquals(50, existing.baselineMood)
+                assertEquals("Before migration", existing.dailyNote)
+                assertEquals(emptyMap<OrthogonalIndicator, Int>(), existing.indicatorScores)
+
+                migratedRepo.saveDailyLog(
+                    existing.copy(
+                        indicatorScores = mapOf(OrthogonalIndicator.TRAPPED_PANICKED to 2),
+                    ),
+                )
+                val updated = migratedRepo.getLogForDate(LocalDate.of(2026, 11, 19))!!
+                assertEquals(mapOf(OrthogonalIndicator.TRAPPED_PANICKED to 2), updated.indicatorScores)
+            } finally {
+                migratedDb.close()
+            }
+        } finally {
+            context.deleteDatabase(dbName)
+        }
     }
 }

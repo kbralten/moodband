@@ -4,12 +4,14 @@ import ca.bralten.moodband.data.local.dao.DailyLogDao
 import ca.bralten.moodband.data.local.dao.MedicationMasterDao
 import ca.bralten.moodband.data.local.entity.DailyEntryEntity
 import ca.bralten.moodband.data.local.entity.DailyEntryWithMedications
+import ca.bralten.moodband.data.local.entity.DailyIndicatorLogEntity
 import ca.bralten.moodband.data.local.entity.DailyMedicationLogEntity
 import ca.bralten.moodband.data.local.entity.MedicationMasterEntity
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PreviouslyLoggedMedication
 import ca.bralten.moodband.domain.model.SleepSource
 import ca.bralten.moodband.domain.mood.FieveDunnerScale
@@ -157,7 +159,17 @@ class MoodLogRepository(
                 )
             }
 
-        dailyLogDao.saveFullDailyLog(entryEntity, normalizedMedLogs)
+        val normalizedIndicatorLogs = log.indicatorScores.entries
+            .filter { (_, severity) -> severity in 1..OrthogonalIndicator.MAX_SEVERITY }
+            .map { (indicator, severity) ->
+                DailyIndicatorLogEntity(
+                    entryDate = dateKey,
+                    indicatorId = indicator.name,
+                    severity = severity,
+                )
+            }
+
+        dailyLogDao.saveFullDailyLog(entryEntity, normalizedMedLogs, normalizedIndicatorLogs)
     }
 
     suspend fun deleteDailyLog(date: LocalDate) {
@@ -168,6 +180,18 @@ class MoodLogRepository(
         val parsedDate = LocalDate.parse(entry.date)
         val sleepSrc = runCatching { SleepSource.valueOf(entry.sleepSource) }
             .getOrDefault(SleepSource.NONE)
+        val rawIndicatorMap = buildMap {
+            for (entity in indicatorLogs) {
+                val indicator = OrthogonalIndicator.fromKey(entity.indicatorId) ?: continue
+                if (entity.severity in 1..OrthogonalIndicator.MAX_SEVERITY) {
+                    put(indicator, entity.severity)
+                }
+            }
+        }
+        val orderedIndicatorMap = LinkedHashMap<OrthogonalIndicator, Int>()
+        for (indicator in OrthogonalIndicator.entries) {
+            rawIndicatorMap[indicator]?.let { orderedIndicatorMap[indicator] = it }
+        }
         return DailyLog(
             date = parsedDate,
             baselineMood = entry.baselineMood,
@@ -191,6 +215,7 @@ class MoodLogRepository(
                     timingNote = med.timingNote,
                 )
             },
+            indicatorScores = orderedIndicatorMap,
             createdAtEpochMillis = entry.createdAtEpochMillis,
             updatedAtEpochMillis = entry.updatedAtEpochMillis,
         )

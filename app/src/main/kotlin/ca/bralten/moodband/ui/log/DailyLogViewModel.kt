@@ -18,6 +18,7 @@ import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PreviouslyLoggedMedication
 import ca.bralten.moodband.domain.model.SleepSource
 import ca.bralten.moodband.domain.model.SleepTrackingMode
@@ -53,6 +54,7 @@ data class DailyLogUiState(
     val sleepSource: SleepSource = SleepSource.NONE,
     val sleepNote: String = "",
     val medicationLogs: List<DailyMedicationLog> = emptyList(),
+    val indicatorScores: Map<OrthogonalIndicator, Int> = emptyMap(),
     val activeMedMasters: List<MedicationMaster> = emptyList(),
     val previousMedications: List<PreviouslyLoggedMedication> = emptyList(),
     val healthConnectAvailability: HealthConnectAvailability = HealthConnectAvailability.UNAVAILABLE,
@@ -70,7 +72,8 @@ data class DailyLogUiState(
                 dailyNote.isNotBlank() ||
                 sleepMinutes != null ||
                 sleepNote.isNotBlank() ||
-                medicationLogs.isNotEmpty()
+                medicationLogs.isNotEmpty() ||
+                indicatorScores.values.any { it > 0 }
             ))
 }
 
@@ -233,6 +236,7 @@ class DailyLogViewModel(
                     sleepSource = existing?.sleepSource ?: SleepSource.NONE,
                     sleepNote = existing?.sleepNote.orEmpty(),
                     medicationLogs = draftMedLogs,
+                    indicatorScores = existing?.indicatorScores.orEmpty(),
                     activeMedMasters = activeMeds,
                     healthConnectAvailability = hcAvailability,
                     hasHealthConnectPermission = hcPermission,
@@ -284,6 +288,22 @@ class DailyLogViewModel(
 
     fun setDailyNote(note: String) {
         _uiState.update { it.copy(dailyNote = note, isDirty = true) }
+    }
+
+    fun setIndicatorSeverity(indicator: OrthogonalIndicator, severity: Int) {
+        val clean = severity.coerceIn(OrthogonalIndicator.MIN_SEVERITY, OrthogonalIndicator.MAX_SEVERITY)
+        _uiState.update { state ->
+            val current = state.indicatorScores[indicator] ?: 0
+            if (current == clean) return@update state
+            val updated = state.indicatorScores.toMutableMap().apply {
+                if (clean == 0) {
+                    remove(indicator)
+                } else {
+                    put(indicator, clean)
+                }
+            }
+            state.copy(indicatorScores = updated, isDirty = true)
+        }
     }
 
     fun setManualSleepMinutes(minutes: Int?, fromExternalDialog: Boolean = false) {
@@ -481,6 +501,7 @@ class DailyLogViewModel(
                 sleepSource = state.sleepSource,
                 sleepNote = state.sleepNote,
                 medicationLogs = state.medicationLogs,
+                indicatorScores = state.indicatorScores,
             )
             moodLogRepository.saveDailyLog(log)
             val reloaded = moodLogRepository.getLogForDate(state.selectedDate)
@@ -488,6 +509,7 @@ class DailyLogViewModel(
                 it.copy(
                     hasExistingEntry = true,
                     medicationLogs = reloaded?.medicationLogs ?: it.medicationLogs,
+                    indicatorScores = reloaded?.indicatorScores ?: it.indicatorScores,
                     isDirty = false,
                     isSaving = false,
                 )

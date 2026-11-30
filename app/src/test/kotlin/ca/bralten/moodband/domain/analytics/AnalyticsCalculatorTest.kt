@@ -3,6 +3,7 @@ package ca.bralten.moodband.domain.analytics
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -97,5 +98,83 @@ class AnalyticsCalculatorTest {
         assertEquals(50.0, summary.adherencePercent!!, 0.01)
         assertEquals(2, summary.prnTotalEvents)
         assertEquals(1, summary.prnDaysCount)
+    }
+
+    @Test
+    fun `summarize and toChartPoints aggregate orthogonal indicator incidences and filter zero scores`() {
+        val d1 = LocalDate.of(2026, 11, 1)
+        val d2 = LocalDate.of(2026, 11, 2)
+        val d3 = LocalDate.of(2026, 11, 3)
+        val entries = listOf(
+            DailyLog(
+                date = d1,
+                baselineMood = 50,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "",
+                sleepMinutes = null,
+                sleepSource = SleepSource.NONE,
+                sleepNote = "",
+                indicatorScores = mapOf(
+                    OrthogonalIndicator.TRAPPED_PANICKED to 2,
+                    OrthogonalIndicator.SPIRALING_RUMINATION to 1,
+                    OrthogonalIndicator.ANXIETY to 0,
+                ),
+            ),
+            DailyLog(
+                date = d2,
+                baselineMood = 52,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "",
+                sleepMinutes = null,
+                sleepSource = SleepSource.NONE,
+                sleepNote = "",
+                indicatorScores = mapOf(
+                    OrthogonalIndicator.TRAPPED_PANICKED to 3,
+                ),
+            ),
+            DailyLog(
+                date = d3,
+                baselineMood = 50,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "",
+                sleepMinutes = null,
+                sleepSource = SleepSource.NONE,
+                sleepNote = "",
+                indicatorScores = emptyMap(),
+            ),
+        )
+
+        val summary = AnalyticsCalculator.summarize(entries)
+        assertEquals(2, summary.daysWithAnyIndicator)
+        assertEquals(2, summary.indicatorIncidences.size)
+        assertNull(summary.indicatorIncidences[OrthogonalIndicator.ANXIETY])
+
+        val trapped = summary.indicatorIncidences[OrthogonalIndicator.TRAPPED_PANICKED]!!
+        assertEquals(2, trapped.daysPresent)
+        assertEquals(2, trapped.moderateOrSevereDays)
+        assertEquals(1, trapped.severeDays)
+        assertEquals(3, trapped.maxSeverity)
+        assertEquals(2.5, trapped.meanSeverityWhenPresent, 0.01)
+
+        val spiraling = summary.indicatorIncidences[OrthogonalIndicator.SPIRALING_RUMINATION]!!
+        assertEquals(1, spiraling.daysPresent)
+        assertEquals(0, spiraling.moderateOrSevereDays)
+        assertEquals(0, spiraling.severeDays)
+        assertEquals(1, spiraling.maxSeverity)
+        assertEquals(1.0, spiraling.meanSeverityWhenPresent, 0.01)
+
+        val chartPoints = AnalyticsCalculator.toChartPoints(entries)
+        assertEquals(
+            mapOf(
+                OrthogonalIndicator.TRAPPED_PANICKED to 2,
+                OrthogonalIndicator.SPIRALING_RUMINATION to 1,
+            ),
+            chartPoints[0].indicatorScores,
+        )
+        assertEquals(mapOf(OrthogonalIndicator.TRAPPED_PANICKED to 3), chartPoints[1].indicatorScores)
+        assertEquals(emptyMap<OrthogonalIndicator, Int>(), chartPoints[2].indicatorScores)
     }
 }

@@ -38,6 +38,7 @@ import ca.bralten.moodband.domain.analytics.AnalyticsCalculator
 import ca.bralten.moodband.domain.model.AnalyticsSummary
 import ca.bralten.moodband.domain.model.AnalyticsWindow
 import ca.bralten.moodband.domain.model.ChartDayPoint
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.ui.charts.MoodBandTimelineChart
 import java.time.Clock
@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.stateIn
 data class InsightsUiState(
     val selectedWindow: AnalyticsWindow = AnalyticsWindow.DAYS_30,
     val showSleep: Boolean = true,
+    val enabledIndicators: List<OrthogonalIndicator> = emptyList(),
     val chartPoints: List<ChartDayPoint> = emptyList(),
     val summary: AnalyticsSummary = AnalyticsCalculator.summarize(emptyList()),
 )
@@ -75,11 +77,16 @@ class InsightsViewModel(
             val cutoffDate = today.minusDays(window.daysBack - 1)
             allLogs.filter { !it.date.isBefore(cutoffDate) && !it.date.isAfter(today) }
         }
+        val summary = AnalyticsCalculator.summarize(filtered)
+        val displayedIndicators = OrthogonalIndicator.ordered(
+            prefs.enabledIndicators + summary.indicatorIncidences.keys,
+        )
         InsightsUiState(
             selectedWindow = window,
             showSleep = prefs.sleepTrackingMode != SleepTrackingMode.DISABLED,
+            enabledIndicators = displayedIndicators,
             chartPoints = AnalyticsCalculator.toChartPoints(filtered),
-            summary = AnalyticsCalculator.summarize(filtered),
+            summary = summary,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InsightsUiState())
 
@@ -146,6 +153,7 @@ fun InsightsScreen(
                     MoodBandTimelineChart(
                         points = state.chartPoints,
                         showSleepSubplot = state.showSleep,
+                        activeIndicators = state.enabledIndicators,
                     )
                 }
             }
@@ -205,6 +213,13 @@ fun InsightsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+
+                if (state.enabledIndicators.isNotEmpty()) {
+                    OrthogonalIndicatorsSummaryCard(
+                        indicators = state.enabledIndicators,
+                        summary = summary,
+                    )
+                }
             }
         }
 
@@ -248,6 +263,58 @@ private fun StatCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun OrthogonalIndicatorsSummaryCard(
+    indicators: List<OrthogonalIndicator>,
+    summary: AnalyticsSummary,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(14.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.insights_stat_indicators_title),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "${summary.daysWithAnyIndicator} day(s) with ≥1 indicator",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            for (indicator in indicators) {
+                val incidence = summary.indicatorIncidences[indicator]
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = indicator.displayName,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val detail = if (incidence == null) {
+                        "0d"
+                    } else if (incidence.moderateOrSevereDays > 0) {
+                        "${incidence.daysPresent}d (${incidence.moderateOrSevereDays} mod/sev)"
+                    } else {
+                        "${incidence.daysPresent}d (mild)"
+                    }
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (incidence != null && incidence.moderateOrSevereDays > 0) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
         }
     }
 }

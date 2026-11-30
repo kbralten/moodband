@@ -83,6 +83,7 @@ data class DailyLog(
   val sleepSource: SleepSource,
   val sleepNote: String,
   val medicationLogs: List<DailyMedicationLog> = emptyList(),
+  val indicatorScores: Map<OrthogonalIndicator, Int> = emptyMap(),
   val createdAtEpochMillis: Long = 0L,
   val updatedAtEpochMillis: Long = 0L,
 )
@@ -95,6 +96,7 @@ data class UserPreferences(
   val moodReminderTimeMinutes: Int = 20 * 60,
   val sleepReminderTimeMinutes: Int = 8 * 60,
   val dynamicColorEnabled: Boolean = true,
+  val enabledIndicators: Set<OrthogonalIndicator> = emptySet(),
 ) {
   val overnightCutoffTime: LocalTime
     get() = LocalTime.of(overnightCutoffMinutes / 60, overnightCutoffMinutes % 60)
@@ -104,7 +106,19 @@ data class UserPreferences(
 
   val sleepReminderTime: LocalTime
     get() = LocalTime.of(sleepReminderTimeMinutes / 60, sleepReminderTimeMinutes % 60)
+
+  val enabledIndicatorsOrdered: List<OrthogonalIndicator>
+    get() = OrthogonalIndicator.ordered(enabledIndicators)
 }
+
+data class IndicatorIncidence(
+  val indicator: OrthogonalIndicator,
+  val daysPresent: Int,
+  val moderateOrSevereDays: Int,
+  val severeDays: Int,
+  val maxSeverity: Int,
+  val meanSeverityWhenPresent: Double,
+)
 
 data class AnalyticsSummary(
   val totalLoggedDays: Int,
@@ -123,6 +137,8 @@ data class AnalyticsSummary(
   val adherencePercent: Double?,
   val prnTotalEvents: Int,
   val prnDaysCount: Int,
+  val daysWithAnyIndicator: Int = 0,
+  val indicatorIncidences: Map<OrthogonalIndicator, IndicatorIncidence> = emptyMap(),
 )
 
 data class ChartDayPoint(
@@ -134,4 +150,5 @@ data class ChartDayPoint(
   val scheduledTotal: Int,
   val scheduledTaken: Int,
   val prnDoseEvents: Int,
+  val indicatorScores: Map<OrthogonalIndicator, Int> = emptyMap(),
 )

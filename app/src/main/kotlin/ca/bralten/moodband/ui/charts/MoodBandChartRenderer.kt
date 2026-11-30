@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withTranslation
 import ca.bralten.moodband.domain.model.ChartDayPoint
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.mood.FieveDunnerScale
 import ca.bralten.moodband.ui.theme.ChartPalette
 import java.time.LocalDate
@@ -29,6 +30,9 @@ import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+const val DEFAULT_CHART_LEFT_PAD_DP = 36f
+const val HEATMAP_CHART_LEFT_PAD_DP = 78f
 
 private val shortDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d", Locale.getDefault())
 
@@ -81,12 +85,13 @@ fun DrawScope.drawMoodBandChart(
     palette: ChartPalette,
     selectedIndex: Int? = null,
     showDateLabels: Boolean = true,
+    leftPadDp: Float = DEFAULT_CHART_LEFT_PAD_DP,
 ) {
     if (palette.background != Color.Transparent) {
         drawRect(color = palette.background)
     }
 
-    val leftPad = 36f * density
+    val leftPad = leftPadDp * density
     val rightPad = 14f * density
     val topPad = 12f * density
     val bottomPad = if (showDateLabels) 24f * density else 10f * density
@@ -273,12 +278,13 @@ fun DrawScope.drawSleepChart(
     palette: ChartPalette,
     selectedIndex: Int? = null,
     showDateLabels: Boolean = true,
+    leftPadDp: Float = DEFAULT_CHART_LEFT_PAD_DP,
 ) {
     if (palette.background != Color.Transparent) {
         drawRect(color = palette.background)
     }
 
-    val leftPad = 36f * density
+    val leftPad = leftPadDp * density
     val rightPad = 14f * density
     val topPad = 10f * density
     val bottomPad = if (showDateLabels) 22f * density else 8f * density
@@ -370,12 +376,13 @@ fun DrawScope.drawMedicationTrack(
     points: List<ChartDayPoint>,
     palette: ChartPalette,
     selectedIndex: Int? = null,
+    leftPadDp: Float = DEFAULT_CHART_LEFT_PAD_DP,
 ) {
     if (palette.background != Color.Transparent) {
         drawRect(color = palette.background)
     }
 
-    val leftPad = 36f * density
+    val leftPad = leftPadDp * density
     val rightPad = 14f * density
     val metrics = PlotMetrics(
         left = leftPad,
@@ -442,6 +449,106 @@ fun DrawScope.drawMedicationTrack(
     }
 }
 
+fun DrawScope.drawIndicatorHeatmapTrack(
+    points: List<ChartDayPoint>,
+    indicators: List<OrthogonalIndicator>,
+    palette: ChartPalette,
+    selectedIndex: Int? = null,
+    showDateLabels: Boolean = false,
+    leftPadDp: Float = HEATMAP_CHART_LEFT_PAD_DP,
+) {
+    if (indicators.isEmpty()) return
+    if (palette.background != Color.Transparent) {
+        drawRect(color = palette.background)
+    }
+
+    val leftPad = leftPadDp * density
+    val rightPad = 14f * density
+    val topPad = 4f * density
+    val bottomPad = if (showDateLabels) 20f * density else 4f * density
+    val metrics = PlotMetrics(
+        left = leftPad,
+        top = topPad,
+        right = size.width - rightPad,
+        bottom = size.height - bottomPad,
+    )
+
+    val rowHeight = metrics.height / indicators.size.toFloat()
+    val tileHeight = (rowHeight * 0.72f).coerceIn(5f * density, 13f * density)
+    val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = palette.axisText.toArgb()
+        textSize = (8.5f * density).coerceAtMost((rowHeight * 0.68f).coerceAtLeast(6.5f * density))
+        textAlign = Paint.Align.RIGHT
+    }
+
+    val normalizedXs = if (points.isNotEmpty()) computeNormalizedXPositions(points.map { it.date }) else emptyList()
+    val minSlotWidth = minNormalizedStep(normalizedXs) * metrics.width
+    val tileWidth = if (points.size <= 1) {
+        16f * density
+    } else {
+        (minSlotWidth * 0.74f).coerceIn(3f * density, 16f * density)
+    }
+
+    if (selectedIndex != null && selectedIndex in points.indices) {
+        val sx = xForNormalized(normalizedXs[selectedIndex], metrics)
+        drawLine(
+            color = palette.selectionHighlight.copy(alpha = 0.7f),
+            start = Offset(sx, metrics.top),
+            end = Offset(sx, metrics.bottom),
+            strokeWidth = (tileWidth + 4f * density).coerceAtLeast(8f * density),
+        )
+    }
+
+    indicators.forEachIndexed { rowIdx, indicator ->
+        val rowCenterY = metrics.top + (rowIdx + 0.5f) * rowHeight
+        drawContext.canvas.nativeCanvas.drawText(
+            indicator.shortLabel,
+            metrics.left - 6f * density,
+            rowCenterY + labelPaint.textSize * 0.35f,
+            labelPaint,
+        )
+
+        drawRoundRect(
+            color = palette.gridLine.copy(alpha = 0.25f),
+            topLeft = Offset(metrics.left, rowCenterY - tileHeight / 2f),
+            size = Size(metrics.width, tileHeight),
+            cornerRadius = CornerRadius(2f * density, 2f * density),
+        )
+
+        for (idx in points.indices) {
+            val x = xForNormalized(normalizedXs[idx], metrics)
+            val severity = (points[idx].indicatorScores[indicator] ?: 0).coerceIn(
+                OrthogonalIndicator.MIN_SEVERITY,
+                OrthogonalIndicator.MAX_SEVERITY,
+            )
+            drawRoundRect(
+                color = palette.heatmapColor(severity),
+                topLeft = Offset(x - tileWidth / 2f, rowCenterY - tileHeight / 2f),
+                size = Size(tileWidth, tileHeight),
+                cornerRadius = CornerRadius(2f * density, 2f * density),
+            )
+        }
+    }
+
+    if (showDateLabels && points.isNotEmpty()) {
+        val labelPaintDate = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = palette.axisText.toArgb()
+            textSize = 9.5f * density
+            textAlign = Paint.Align.CENTER
+        }
+        val tickIndices = computeDateTickIndices(normalizedXs)
+        for (idx in tickIndices) {
+            val x = xForNormalized(normalizedXs[idx], metrics)
+            drawContext.canvas.nativeCanvas.drawText(
+                points[idx].date.format(shortDateFormatter),
+                x,
+                size.height - 4f * density,
+                labelPaintDate,
+            )
+        }
+    }
+}
+
 private fun computeDateTickIndices(normalizedXs: List<Float>): List<Int> {
     if (normalizedXs.isEmpty()) return emptyList()
     if (normalizedXs.size == 1) return listOf(0)
@@ -461,8 +568,9 @@ private fun computeDateTickIndices(normalizedXs: List<Float>): List<Int> {
 }
 
 /**
- * Renders the combined Moodband chart stack (Mood Band + optional Sleep subplot + Medication track)
- * onto an off-screen [Bitmap] using the exact same [DrawScope] renderers used in the live UI.
+ * Renders the combined Moodband chart stack (Mood Band + optional Orthogonal Indicators heatmap +
+ * optional Sleep subplot + Medication track) onto an off-screen [Bitmap] using the exact same
+ * [DrawScope] renderers used in the live UI.
  */
 fun renderMoodbandChartsBitmap(
     widthPx: Int,
@@ -470,6 +578,7 @@ fun renderMoodbandChartsBitmap(
     densityScale: Float,
     points: List<ChartDayPoint>,
     includeSleep: Boolean,
+    indicators: List<OrthogonalIndicator> = emptyList(),
     palette: ChartPalette = ChartPalette.print(),
 ): Bitmap {
     val safeWidth = widthPx.coerceAtLeast(1)
@@ -482,7 +591,19 @@ fun renderMoodbandChartsBitmap(
     val drawScope = CanvasDrawScope()
     val density = Density(density = densityScale, fontScale = 1f)
 
+    val hasIndicators = indicators.isNotEmpty()
     val hasAnyMeds = points.any { it.scheduledTotal > 0 || it.prnDoseEvents > 0 }
+    val leftPadDp = if (hasIndicators) HEATMAP_CHART_LEFT_PAD_DP else DEFAULT_CHART_LEFT_PAD_DP
+
+    val totalHeight = safeHeight.toFloat()
+    val heatmapHeight = if (hasIndicators) {
+        val desired = (indicators.size * 14f + if (!includeSleep) 20f else 8f) * densityScale
+        desired.coerceAtMost(totalHeight * 0.42f)
+    } else {
+        0f
+    }
+    val remainingHeight = (totalHeight - heatmapHeight).coerceAtLeast(1f)
+
     val moodFraction = when {
         includeSleep && hasAnyMeds -> 0.58f
         includeSleep -> 0.68f
@@ -492,10 +613,12 @@ fun renderMoodbandChartsBitmap(
     val sleepFraction = if (includeSleep) if (hasAnyMeds) 0.28f else 0.32f else 0f
     val medFraction = if (hasAnyMeds) 1f - moodFraction - sleepFraction else 0f
 
-    val totalHeight = safeHeight.toFloat()
-    val moodHeight = totalHeight * moodFraction
-    val sleepHeight = totalHeight * sleepFraction
-    val medHeight = totalHeight * medFraction
+    val moodHeight = remainingHeight * moodFraction
+    val sleepHeight = remainingHeight * sleepFraction
+    val medHeight = remainingHeight * medFraction
+
+    val showDatesOnMood = !includeSleep && !hasIndicators
+    val showDatesOnHeatmap = !includeSleep && hasIndicators
 
     drawScope.draw(
         density = density,
@@ -507,11 +630,33 @@ fun renderMoodbandChartsBitmap(
             points = points,
             palette = palette,
             selectedIndex = null,
-            showDateLabels = !includeSleep,
+            showDateLabels = showDatesOnMood,
+            leftPadDp = leftPadDp,
         )
     }
 
     var currentTop = moodHeight
+    if (hasIndicators && heatmapHeight > 1f) {
+        androidCanvas.withTranslation(y = currentTop) {
+            drawScope.draw(
+                density = density,
+                layoutDirection = LayoutDirection.Ltr,
+                canvas = composeCanvas,
+                size = Size(safeWidth.toFloat(), heatmapHeight),
+            ) {
+                drawIndicatorHeatmapTrack(
+                    points = points,
+                    indicators = indicators,
+                    palette = palette,
+                    selectedIndex = null,
+                    showDateLabels = showDatesOnHeatmap,
+                    leftPadDp = leftPadDp,
+                )
+            }
+        }
+        currentTop += heatmapHeight
+    }
+
     if (includeSleep && sleepHeight > 1f) {
         androidCanvas.withTranslation(y = currentTop) {
             drawScope.draw(
@@ -525,6 +670,7 @@ fun renderMoodbandChartsBitmap(
                     palette = palette,
                     selectedIndex = null,
                     showDateLabels = true,
+                    leftPadDp = leftPadDp,
                 )
             }
         }
@@ -543,6 +689,7 @@ fun renderMoodbandChartsBitmap(
                     points = points,
                     palette = palette,
                     selectedIndex = null,
+                    leftPadDp = leftPadDp,
                 )
             }
         }

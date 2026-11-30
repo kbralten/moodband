@@ -51,6 +51,7 @@ import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.ui.log.formatDose
 import ca.bralten.moodband.ui.theme.moodScoreColor
@@ -418,6 +419,16 @@ private fun HistoryEntryCard(
                         text = summaryLine,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                val indicatorSummary = OrthogonalIndicator.formatDaySummary(entry.indicatorScores)
+                if (indicatorSummary.isNotBlank()) {
+                    Text(
+                        text = indicatorSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (entry.dailyNote.isNotBlank()) {

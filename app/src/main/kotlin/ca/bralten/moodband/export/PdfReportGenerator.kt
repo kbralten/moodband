@@ -8,14 +8,18 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.StyleSpan
 import androidx.core.content.FileProvider
 import androidx.core.graphics.toColorInt
 import androidx.core.graphics.withTranslation
 import ca.bralten.moodband.domain.analytics.AnalyticsCalculator
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PdfExportRange
 import ca.bralten.moodband.ui.charts.renderMoodbandChartsBitmap
 import java.io.File
@@ -59,10 +63,14 @@ class PdfReportGenerator(
         range: PdfExportRange,
         entries: List<DailyLog>,
         includeSleep: Boolean,
+        activeIndicators: List<OrthogonalIndicator> = emptyList(),
     ): GeneratedPdfResult = withContext(Dispatchers.IO) {
         val sortedEntries = entries.sortedBy { it.date }
         val summary = AnalyticsCalculator.summarize(sortedEntries)
         val chartPoints = AnalyticsCalculator.toChartPoints(sortedEntries)
+        val reportIndicators = OrthogonalIndicator.ordered(
+            activeIndicators + summary.indicatorIncidences.keys,
+        )
 
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val slug = when (range) {
@@ -110,6 +118,10 @@ class PdfReportGenerator(
                 color = "#F4F8F9".toColorInt()
                 style = Paint.Style.FILL
             }
+            val indicatorRowBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = "#FBF4F0".toColorInt()
+                style = Paint.Style.FILL
+            }
             val summaryBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = "#F0F6F7".toColorInt()
                 style = Paint.Style.FILL
@@ -136,8 +148,42 @@ class PdfReportGenerator(
             )
             cursorY += 14f
 
+            val statPaint = TextPaint(bodyPaint).apply { textSize = 9.5f }
+            val indicatorSummaryLayout = if (reportIndicators.isNotEmpty()) {
+                val indicatorSummaryLine = if (summary.indicatorIncidences.isEmpty()) {
+                    "Orthogonal Indicators (≥1): None recorded"
+                } else {
+                    val parts = reportIndicators.mapNotNull { ind ->
+                        val inc = summary.indicatorIncidences[ind] ?: return@mapNotNull null
+                        if (inc.moderateOrSevereDays > 0) {
+                            "${ind.shortLabel} ${inc.daysPresent}d (${inc.moderateOrSevereDays}≥2)"
+                        } else {
+                            "${ind.shortLabel} ${inc.daysPresent}d"
+                        }
+                    }
+                    "Orthogonal Indicators (≥1, ${summary.daysWithAnyIndicator}d total): ${parts.joinToString(", ")}"
+                }
+                StaticLayout.Builder.obtain(
+                    indicatorSummaryLine,
+                    0,
+                    indicatorSummaryLine.length,
+                    statPaint,
+                    (CONTENT_WIDTH - 20f).toInt().coerceAtLeast(100),
+                )
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setLineSpacing(0f, 1.15f)
+                    .build()
+            } else {
+                null
+            }
+
             val boxTop = cursorY
-            val boxHeight = if (includeSleep) 68f else 52f
+            val baseBoxHeight = if (includeSleep) 68f else 52f
+            val boxHeight = if (indicatorSummaryLayout != null) {
+                baseBoxHeight + indicatorSummaryLayout.height + 6f
+            } else {
+                baseBoxHeight
+            }
             canvas.drawRoundRect(
                 RectF(MARGIN, boxTop, MARGIN + CONTENT_WIDTH, boxTop + boxHeight),
                 6f,
@@ -165,7 +211,6 @@ class PdfReportGenerator(
                 "${it.toInt()}% (${summary.scheduledDosesTaken}/${summary.scheduledDosesTotal})"
             } ?: "—"
 
-            val statPaint = TextPaint(bodyPaint).apply { textSize = 9.5f }
             canvas.drawText("Mean Baseline Mood: $meanMoodText", MARGIN + 10f, boxTop + 18f, statPaint)
             canvas.drawText("Mood Extremes (Low–High): $extremesText", MARGIN + 260f, boxTop + 18f, statPaint)
             canvas.drawText("Transients: $transientText", MARGIN + 10f, boxTop + 36f, statPaint)
@@ -182,19 +227,29 @@ class PdfReportGenerator(
                 } ?: "—"
                 canvas.drawText("Average Sleep (Wake-Up Attribution): $sleepAvg", MARGIN + 10f, boxTop + 54f, statPaint)
             }
+            if (indicatorSummaryLayout != null) {
+                val indicatorTopY = boxTop + (if (includeSleep) 64f else 48f)
+                canvas.withTranslation(x = MARGIN + 10f, y = indicatorTopY) {
+                    indicatorSummaryLayout.draw(this)
+                }
+            }
 
             cursorY = boxTop + boxHeight + 16f
 
             canvas.drawText("Mood Band & Trend Chart", MARGIN, cursorY, sectionPaint)
             cursorY += 8f
 
-            val chartHeightPt = if (includeSleep) 270f else 195f
+            val baseChartHeightPt = if (includeSleep) 270f else 195f
+            val extraIndicatorChartPt = (reportIndicators.size * 14f).coerceAtMost(140f)
+            val maxAvailableChartPt = (FOOTER_Y - 12f - cursorY).coerceAtLeast(160f)
+            val chartHeightPt = (baseChartHeightPt + extraIndicatorChartPt).coerceAtMost(maxAvailableChartPt)
             val chartBitmap = renderMoodbandChartsBitmap(
                 widthPx = (CONTENT_WIDTH * 2.5f).toInt(),
                 heightPx = (chartHeightPt * 2.5f).toInt(),
                 densityScale = 2.5f,
                 points = chartPoints,
                 includeSleep = includeSleep,
+                indicators = reportIndicators,
             )
             canvas.drawBitmap(
                 chartBitmap,
@@ -238,7 +293,29 @@ class PdfReportGenerator(
                     }
                     val rowHeight = (layouts.maxOf { it.height } + 10f).coerceAtLeast(22f)
 
-                    if (cursorY + rowHeight > TABLE_BOTTOM_LIMIT) {
+                    val indicatorSummary = OrthogonalIndicator.formatDaySummary(entry.indicatorScores)
+                    val subLayout = if (indicatorSummary.isNotBlank()) {
+                        val prefix = "Indicators: "
+                        val spannable = SpannableStringBuilder(prefix).apply {
+                            setSpan(StyleSpan(Typeface.BOLD), 0, prefix.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            append(indicatorSummary)
+                        }
+                        StaticLayout.Builder.obtain(
+                            spannable,
+                            0,
+                            spannable.length,
+                            bodyPaint,
+                            (CONTENT_WIDTH - 10f).toInt().coerceAtLeast(40),
+                        )
+                            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                            .setLineSpacing(0f, 1.15f)
+                            .build()
+                    } else {
+                        null
+                    }
+                    val subRowHeight = if (subLayout != null) (subLayout.height + 8f).coerceAtLeast(16f) else 0f
+
+                    if (cursorY + rowHeight + subRowHeight > TABLE_BOTTOM_LIMIT) {
                         drawFooter(canvas, pageNumber, subtitlePaint)
                         document.finishPage(page)
 
@@ -264,6 +341,15 @@ class PdfReportGenerator(
                         x += col.width
                     }
                     cursorY += rowHeight
+
+                    if (subLayout != null) {
+                        canvas.drawRect(MARGIN, cursorY, MARGIN + CONTENT_WIDTH, cursorY + subRowHeight, indicatorRowBgPaint)
+                        canvas.withTranslation(x = MARGIN + 5f, y = cursorY + 4f) {
+                            subLayout.draw(this)
+                        }
+                        canvas.drawRect(MARGIN, cursorY, MARGIN + CONTENT_WIDTH, cursorY + subRowHeight, borderPaint)
+                        cursorY += subRowHeight
+                    }
                 }
             }
 

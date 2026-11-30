@@ -66,6 +66,27 @@ data class DailyMedicationLogEntity(
     val timingNote: String,
 )
 
+@Entity(
+    tableName = "daily_indicator_logs",
+    primaryKeys = ["entryDate", "indicatorId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = DailyEntryEntity::class,
+            parentColumns = ["date"],
+            childColumns = ["entryDate"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["entryDate"]),
+    ],
+)
+data class DailyIndicatorLogEntity(
+    val entryDate: String,
+    val indicatorId: String,
+    val severity: Int,
+)
+
 data class DailyEntryWithMedications(
     @Embedded
     val entry: DailyEntryEntity,
@@ -74,4 +95,9 @@ data class DailyEntryWithMedications(
         entityColumn = "entryDate",
     )
     val medicationLogs: List<DailyMedicationLogEntity>,
+    @Relation(
+        parentColumn = "date",
+        entityColumn = "entryDate",
+    )
+    val indicatorLogs: List<DailyIndicatorLogEntity> = emptyList(),
 )

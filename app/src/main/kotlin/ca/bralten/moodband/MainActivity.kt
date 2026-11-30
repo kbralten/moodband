@@ -49,6 +49,8 @@ import ca.bralten.moodband.ui.log.DailyLogScreen
 import ca.bralten.moodband.ui.log.DailyLogViewModel
 import ca.bralten.moodband.ui.medications.MedicationManagerScreen
 import ca.bralten.moodband.ui.medications.MedicationManagerViewModel
+import ca.bralten.moodband.ui.settings.OrthogonalIndicatorsSettingsScreen
+import ca.bralten.moodband.ui.settings.OrthogonalIndicatorsSettingsViewModel
 import ca.bralten.moodband.ui.settings.SettingsScreen
 import ca.bralten.moodband.ui.settings.SettingsViewModel
 import ca.bralten.moodband.ui.theme.MoodbandTheme
@@ -58,6 +60,7 @@ private object Routes {
     const val HISTORY = "history"
     const val INSIGHTS = "insights"
     const val SETTINGS = "settings"
+    const val INDICATORS = "indicators"
     const val MEDICATIONS = "medications"
     const val EXPORT = "export"
 }
@@ -179,6 +182,7 @@ private fun MoodbandRoot(
                 DailyLogScreen(
                     viewModel = dailyLogViewModel,
                     healthConnectPermissions = container.healthConnectRepository.requiredPermissions,
+                    onNavigateToIndicators = { navController.navigate(Routes.INDICATORS) },
                     onNavigateToMedications = { navController.navigate(Routes.MEDICATIONS) },
                 )
             }
@@ -223,8 +227,18 @@ private fun MoodbandRoot(
                 SettingsScreen(
                     viewModel = settingsVm,
                     healthConnectRepository = container.healthConnectRepository,
+                    onNavigateToIndicators = { navController.navigate(Routes.INDICATORS) },
                     onNavigateToMedications = { navController.navigate(Routes.MEDICATIONS) },
                     onNavigateToExport = { navController.navigate(Routes.EXPORT) },
+                )
+            }
+            composable(Routes.INDICATORS) {
+                val indicatorsVm: OrthogonalIndicatorsSettingsViewModel = viewModel(
+                    factory = OrthogonalIndicatorsSettingsViewModel.Factory(container.preferencesRepository),
+                )
+                OrthogonalIndicatorsSettingsScreen(
+                    viewModel = indicatorsVm,
+                    onNavigateBack = { navController.popBackStack() },
                 )
             }
             composable(Routes.MEDICATIONS) {

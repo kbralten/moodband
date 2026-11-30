@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PdfExportRange
 import ca.bralten.moodband.domain.model.SleepSource
 import java.time.LocalDate
@@ -50,6 +51,11 @@ class PdfReportGeneratorTest {
                         timingNote = "BID",
                     ),
                 ),
+                indicatorScores = buildMap {
+                    if (offset % 2 == 0) put(OrthogonalIndicator.TRAPPED_PANICKED, 2)
+                    if (offset % 3 == 0) put(OrthogonalIndicator.SPIRALING_RUMINATION, 2)
+                    if (offset % 5 == 0) put(OrthogonalIndicator.PHYSICAL_FATIGUE, 1)
+                },
             )
         }
 
@@ -57,6 +63,11 @@ class PdfReportGeneratorTest {
             range = PdfExportRange.AllTime,
             entries = entries,
             includeSleep = true,
+            activeIndicators = listOf(
+                OrthogonalIndicator.TRAPPED_PANICKED,
+                OrthogonalIndicator.SPIRALING_RUMINATION,
+                OrthogonalIndicator.PHYSICAL_FATIGUE,
+            ),
         )
 
         assertTrue(result.file.exists())

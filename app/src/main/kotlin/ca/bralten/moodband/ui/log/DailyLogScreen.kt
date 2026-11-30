@@ -86,6 +86,7 @@ import ca.bralten.moodband.data.health.HealthConnectAvailability
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.domain.mood.FieveDunnerScale
@@ -104,6 +105,7 @@ private enum class PickerKind { BASELINE, HIGH, LOW }
 fun DailyLogScreen(
     viewModel: DailyLogViewModel,
     healthConnectPermissions: Set<String>,
+    onNavigateToIndicators: () -> Unit = {},
     onNavigateToMedications: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -144,9 +146,14 @@ fun DailyLogScreen(
         }
     }
 
-    LaunchedEffect(state.scrollToSleepTrigger) {
+    val visibleIndicators = remember(state.preferences.enabledIndicators, state.indicatorScores) {
+        OrthogonalIndicator.ordered(state.preferences.enabledIndicators + state.indicatorScores.keys)
+    }
+
+    LaunchedEffect(state.scrollToSleepTrigger, visibleIndicators.isNotEmpty()) {
         if (state.scrollToSleepTrigger > 0 && state.preferences.sleepTrackingMode != SleepTrackingMode.DISABLED) {
-            listState.animateScrollToItem(2)
+            val sleepItemIndex = if (visibleIndicators.isNotEmpty()) 3 else 2
+            listState.animateScrollToItem(sleepItemIndex)
         }
     }
 
@@ -259,6 +266,20 @@ fun DailyLogScreen(
                     onClearLow = { viewModel.setTransientLow(null) },
                     onDailyNoteChange = { viewModel.setDailyNote(it) },
                 )
+            }
+
+            if (visibleIndicators.isNotEmpty()) {
+                item(key = "indicators_card") {
+                    OrthogonalIndicatorsCard(
+                        indicators = visibleIndicators,
+                        enabledIndicators = state.preferences.enabledIndicators,
+                        scores = state.indicatorScores,
+                        onScoreChange = { indicator, severity ->
+                            viewModel.setIndicatorSeverity(indicator, severity)
+                        },
+                        onManageIndicators = onNavigateToIndicators,
+                    )
+                }
             }
 
             if (state.preferences.sleepTrackingMode != SleepTrackingMode.DISABLED) {

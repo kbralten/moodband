@@ -24,6 +24,7 @@ import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MedicationRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.ui.theme.MoodbandTheme
 import java.time.Clock
@@ -64,6 +65,7 @@ class DailyLogUiTest {
 
         runBlocking {
             prefsRepo.setSleepTrackingMode(SleepTrackingMode.MANUAL)
+            prefsRepo.setEnabledIndicators(emptySet())
             medRepo.saveMedication(
                 MedicationMaster(
                     name = "Quetiapine",
@@ -158,6 +160,7 @@ class DailyLogUiTest {
         }
         composeRule.onNodeWithTag("sleep_entry_card").assertDoesNotExist()
         composeRule.onNodeWithTag("sleep_note_field").assertDoesNotExist()
+        composeRule.onNodeWithTag("orthogonal_indicators_card").assertDoesNotExist()
         composeRule.onNodeWithTag("add_transient_high_btn").assertIsNotEnabled()
     }
 
@@ -322,5 +325,45 @@ class DailyLogUiTest {
 
         val saved = runBlocking { logRepo.getLogForDate(java.time.LocalDate.of(2026, 11, 26))!! }
         assertEquals(425, saved.sleepMinutes)
+    }
+
+    @Test
+    fun orthogonalIndicatorsDefaultToZeroAndPersistSingleTapSeverities() {
+        runBlocking {
+            prefsRepo.setEnabledIndicators(
+                setOf(
+                    OrthogonalIndicator.TRAPPED_PANICKED,
+                    OrthogonalIndicator.SPIRALING_RUMINATION,
+                ),
+            )
+        }
+
+        val vm = createViewModel()
+        composeRule.setContent {
+            MoodbandTheme {
+                DailyLogScreen(
+                    viewModel = vm,
+                    healthConnectPermissions = emptySet(),
+                    onNavigateToMedications = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("orthogonal_indicators_card").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Scroll to indicators card and tap level 2 for Trapped/Panicked; leave Spiraling at default 0
+        composeRule.onNodeWithTag("daily_log_list")
+            .performScrollToNode(hasTestTag("indicator_TRAPPED_PANICKED_2"))
+        composeRule.onNodeWithTag("indicator_TRAPPED_PANICKED_2").performClick()
+
+        composeRule.onNodeWithTag("save_entry_button").performClick()
+        composeRule.waitUntil(5_000) {
+            !vm.uiState.value.isSaving && vm.uiState.value.hasExistingEntry
+        }
+
+        val saved = runBlocking { logRepo.getLogForDate(java.time.LocalDate.of(2026, 11, 26))!! }
+        assertEquals(mapOf(OrthogonalIndicator.TRAPPED_PANICKED to 2), saved.indicatorScores)
     }
 }

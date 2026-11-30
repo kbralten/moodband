@@ -54,6 +54,7 @@ import ca.bralten.moodband.R
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
 import ca.bralten.moodband.domain.model.DailyLog
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PdfExportRange
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.export.PdfReportGenerator
@@ -70,6 +71,7 @@ import kotlinx.coroutines.launch
 data class PdfExportUiState(
     val allLogs: List<DailyLog> = emptyList(),
     val includeSleep: Boolean = true,
+    val activeIndicators: List<OrthogonalIndicator> = emptyList(),
     val initialMonth: YearMonth = YearMonth.now(),
 )
 
@@ -86,6 +88,7 @@ class PdfExportViewModel(
         PdfExportUiState(
             allLogs = logs,
             includeSleep = prefs.sleepTrackingMode != SleepTrackingMode.DISABLED,
+            activeIndicators = prefs.enabledIndicatorsOrdered,
             initialMonth = YearMonth.now(clock),
         )
     }.stateIn(
@@ -94,8 +97,12 @@ class PdfExportViewModel(
         PdfExportUiState(initialMonth = YearMonth.now(clock)),
     )
 
-    suspend fun export(range: PdfExportRange, filteredLogs: List<DailyLog>, includeSleep: Boolean) =
-        pdfReportGenerator.generateReport(range, filteredLogs, includeSleep)
+    suspend fun export(
+        range: PdfExportRange,
+        filteredLogs: List<DailyLog>,
+        includeSleep: Boolean,
+        activeIndicators: List<OrthogonalIndicator>,
+    ) = pdfReportGenerator.generateReport(range, filteredLogs, includeSleep, activeIndicators)
 
     class Factory(
         private val moodLogRepository: MoodLogRepository,
@@ -294,7 +301,7 @@ fun PdfExportScreen(
                     scope.launch {
                         isGenerating = true
                         try {
-                            val result = viewModel.export(range, filteredLogs, state.includeSleep)
+                            val result = viewModel.export(range, filteredLogs, state.includeSleep, state.activeIndicators)
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "application/pdf"
                                 putExtra(Intent.EXTRA_STREAM, result.contentUri)
