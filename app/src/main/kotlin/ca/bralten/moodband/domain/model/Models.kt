@@ -82,11 +82,17 @@ data class DailyLog(
   val sleepMinutes: Int?,
   val sleepSource: SleepSource,
   val sleepNote: String,
+  val sleepRemMinutes: Int? = null,
+  val sleepLightMinutes: Int? = null,
+  val sleepDeepMinutes: Int? = null,
   val medicationLogs: List<DailyMedicationLog> = emptyList(),
   val indicatorScores: Map<OrthogonalIndicator, Int> = emptyMap(),
   val createdAtEpochMillis: Long = 0L,
   val updatedAtEpochMillis: Long = 0L,
-)
+) {
+  val hasSleepStages: Boolean
+    get() = sleepRemMinutes != null || sleepLightMinutes != null || sleepDeepMinutes != null
+}
 
 data class UserPreferences(
   val overnightCutoffMinutes: Int = 6 * 60,
@@ -132,6 +138,10 @@ data class AnalyticsSummary(
   val maxTransientAmplitude: Int?,
   val loggedSleepDays: Int,
   val averageSleepMinutes: Double?,
+  val loggedSleepStagesDays: Int = 0,
+  val averageSleepRemMinutes: Double? = null,
+  val averageSleepLightMinutes: Double? = null,
+  val averageSleepDeepMinutes: Double? = null,
   val scheduledDosesTotal: Int,
   val scheduledDosesTaken: Int,
   val adherencePercent: Double?,
@@ -150,8 +160,14 @@ data class ChartDayPoint(
   val transientHigh: Int?,
   val transientLow: Int?,
   val sleepMinutes: Int?,
+  val sleepRemMinutes: Int? = null,
+  val sleepLightMinutes: Int? = null,
+  val sleepDeepMinutes: Int? = null,
   val scheduledTotal: Int,
   val scheduledTaken: Int,
   val prnDoseEvents: Int,
   val indicatorScores: Map<OrthogonalIndicator, Int> = emptyMap(),
-)
+) {
+  val hasSleepStages: Boolean
+    get() = sleepRemMinutes != null || sleepLightMinutes != null || sleepDeepMinutes != null
+}

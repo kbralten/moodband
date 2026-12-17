@@ -1,6 +1,8 @@
 package ca.bralten.moodband.ui.analytics
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,19 +13,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,9 +50,12 @@ import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.ui.charts.MoodBandTimelineChart
+import ca.bralten.moodband.ui.common.formatDurationCompact
+import ca.bralten.moodband.ui.theme.LocalChartPalette
 import java.time.Clock
 import java.time.LocalDate
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -204,15 +215,19 @@ fun InsightsScreen(
                 }
 
                 if (state.showSleep) {
-                    StatCard(
-                        title = stringResource(R.string.insights_stat_avg_sleep),
-                        value = summary.averageSleepMinutes?.let { avg ->
-                            val m = avg.toInt()
-                            "${m / 60}h ${m % 60}m"
-                        } ?: "—",
-                        subtitle = "${summary.loggedSleepDays} nights (wake-up attribution)",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    if (summary.loggedSleepStagesDays > 0) {
+                        SleepSummaryCard(summary = summary)
+                    } else {
+                        StatCard(
+                            title = stringResource(R.string.insights_stat_avg_sleep),
+                            value = summary.averageSleepMinutes?.let { avg ->
+                                val m = avg.toInt()
+                                "${m / 60}h ${m % 60}m"
+                            } ?: "—",
+                            subtitle = "${summary.loggedSleepDays} nights (wake-up attribution)",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
 
                 if (state.enabledIndicators.isNotEmpty()) {
@@ -234,6 +249,100 @@ fun InsightsScreen(
                 Text(stringResource(R.string.insights_export_pdf_cta))
             }
         }
+    }
+}
+
+@Composable
+private fun SleepSummaryCard(
+    summary: AnalyticsSummary,
+) {
+    val palette = LocalChartPalette.current
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(14.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.insights_stat_avg_sleep),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = summary.averageSleepMinutes?.let { avg ->
+                    val m = avg.toInt()
+                    "${m / 60}h ${m % 60}m"
+                } ?: "—",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = "${summary.loggedSleepDays} nights (wake-up attribution)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                SleepStageAverageMetric(
+                    color = palette.sleepDeep,
+                    label = "Avg ${stringResource(R.string.sleep_stage_deep)}",
+                    averageMinutes = summary.averageSleepDeepMinutes,
+                    modifier = Modifier.weight(1f),
+                )
+                SleepStageAverageMetric(
+                    color = palette.sleepRem,
+                    label = "Avg ${stringResource(R.string.sleep_stage_rem)}",
+                    averageMinutes = summary.averageSleepRemMinutes,
+                    modifier = Modifier.weight(1f),
+                )
+                SleepStageAverageMetric(
+                    color = palette.sleepLight,
+                    label = "Avg ${stringResource(R.string.sleep_stage_light)}",
+                    averageMinutes = summary.averageSleepLightMinutes,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                text = stringResource(R.string.insights_stat_sleep_stages_note, summary.loggedSleepStagesDays),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SleepStageAverageMetric(
+    color: Color,
+    label: String,
+    averageMinutes: Double?,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(color),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = averageMinutes?.let { formatDurationCompact(it.roundToInt()) } ?: "—",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 

@@ -18,6 +18,9 @@ data class DailyEntryEntity(
     val sleepMinutes: Int?,
     val sleepSource: String,
     val sleepNote: String,
+    val sleepRemMinutes: Int? = null,
+    val sleepLightMinutes: Int? = null,
+    val sleepDeepMinutes: Int? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 )

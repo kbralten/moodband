@@ -20,7 +20,7 @@ import ca.bralten.moodband.data.local.entity.MedicationMasterEntity
         DailyMedicationLogEntity::class,
         DailyIndicatorLogEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class MoodbandDatabase : RoomDatabase() {
@@ -41,13 +41,21 @@ abstract class MoodbandDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `daily_entries` ADD COLUMN `sleepRemMinutes` INTEGER")
+                db.execSQL("ALTER TABLE `daily_entries` ADD COLUMN `sleepLightMinutes` INTEGER")
+                db.execSQL("ALTER TABLE `daily_entries` ADD COLUMN `sleepDeepMinutes` INTEGER")
+            }
+        }
+
         fun create(context: Context): MoodbandDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 MoodbandDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 // Keep SQLite in a single primary DB file for reliable Android Auto Backup.
                 .setJournalMode(JournalMode.TRUNCATE)
                 .build()

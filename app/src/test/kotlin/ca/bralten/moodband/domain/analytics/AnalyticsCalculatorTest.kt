@@ -239,4 +239,66 @@ class AnalyticsCalculatorTest {
         assertEquals(2, summary.daysWithDownwardIndicator)
         assertEquals(1, summary.mixedStateIndicatorDays)
     }
+
+    @Test
+    fun `summarize and toChartPoints aggregate sleep stage averages across mixed HC and manual days`() {
+        val d1 = LocalDate.of(2026, 11, 1)
+        val d2 = LocalDate.of(2026, 11, 2)
+        val d3 = LocalDate.of(2026, 11, 3)
+        val entries = listOf(
+            DailyLog(
+                date = d1,
+                baselineMood = 50,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "",
+                sleepMinutes = 420,
+                sleepSource = SleepSource.HEALTH_CONNECT,
+                sleepNote = "",
+                sleepRemMinutes = 90,
+                sleepLightMinutes = 240,
+                sleepDeepMinutes = 90,
+            ),
+            DailyLog(
+                date = d2,
+                baselineMood = 55,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "",
+                sleepMinutes = 360,
+                sleepSource = SleepSource.HEALTH_CONNECT,
+                sleepNote = "",
+                sleepRemMinutes = 60,
+                sleepLightMinutes = 300,
+                sleepDeepMinutes = 0,
+            ),
+            DailyLog(
+                date = d3,
+                baselineMood = 52,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "",
+                sleepMinutes = 480,
+                sleepSource = SleepSource.MANUAL,
+                sleepNote = "",
+            ),
+        )
+
+        val summary = AnalyticsCalculator.summarize(entries)
+        assertEquals(3, summary.loggedSleepDays)
+        assertEquals(420.0, summary.averageSleepMinutes!!, 0.01)
+        assertEquals(2, summary.loggedSleepStagesDays)
+        assertEquals(75.0, summary.averageSleepRemMinutes!!, 0.01)
+        assertEquals(270.0, summary.averageSleepLightMinutes!!, 0.01)
+        assertEquals(45.0, summary.averageSleepDeepMinutes!!, 0.01)
+
+        val chartPoints = AnalyticsCalculator.toChartPoints(entries)
+        assertEquals(90, chartPoints[0].sleepRemMinutes)
+        assertEquals(240, chartPoints[0].sleepLightMinutes)
+        assertEquals(90, chartPoints[0].sleepDeepMinutes)
+        assertEquals(0, chartPoints[1].sleepDeepMinutes)
+        assertNull(chartPoints[2].sleepRemMinutes)
+        assertNull(chartPoints[2].sleepLightMinutes)
+        assertNull(chartPoints[2].sleepDeepMinutes)
+    }
 }

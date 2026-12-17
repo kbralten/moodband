@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
@@ -13,6 +14,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
@@ -279,15 +281,17 @@ fun DrawScope.drawSleepChart(
     palette: ChartPalette,
     selectedIndex: Int? = null,
     showDateLabels: Boolean = true,
+    showStageLegend: Boolean = false,
     leftPadDp: Float = DEFAULT_CHART_LEFT_PAD_DP,
 ) {
     if (palette.background != Color.Transparent) {
         drawRect(color = palette.background)
     }
 
+    val hasStageBars = points.any { it.hasSleepStages }
     val leftPad = leftPadDp * density
     val rightPad = 14f * density
-    val topPad = 10f * density
+    val topPad = if (showStageLegend && hasStageBars) 16f * density else 10f * density
     val bottomPad = if (showDateLabels) 22f * density else 8f * density
     val metrics = PlotMetrics(
         left = leftPad,
@@ -296,9 +300,15 @@ fun DrawScope.drawSleepChart(
         bottom = size.height - bottomPad,
     )
 
+    val maxSleepMinutes = points.mapNotNull { pt ->
+        pt.sleepMinutes?.let { total ->
+            val stageSum = (pt.sleepDeepMinutes ?: 0) + (pt.sleepRemMinutes ?: 0) + (pt.sleepLightMinutes ?: 0)
+            max(total, stageSum)
+        }
+    }.maxOrNull() ?: 480
     val maxHours = max(
         10f,
-        ceil((points.mapNotNull { it.sleepMinutes }.maxOrNull() ?: 480) / 60f),
+        ceil(maxSleepMinutes / 60f),
     )
 
     fun yForHours(hours: Float): Float {
@@ -330,6 +340,42 @@ fun DrawScope.drawSleepChart(
         )
     }
 
+    if (showStageLegend && hasStageBars) {
+        val legendPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = palette.axisText.toArgb()
+            textSize = 8.5f * density
+            textAlign = Paint.Align.LEFT
+        }
+        val legendItems = listOf(
+            "Deep" to palette.sleepDeep,
+            "REM" to palette.sleepRem,
+            "Light" to palette.sleepLight,
+        )
+        val dotRadius = 3f * density
+        val itemGap = 8f * density
+        val textGap = 3f * density
+        val totalLegendWidth = legendItems.sumOf { (label, _) ->
+            (dotRadius * 2f + textGap + legendPaint.measureText(label)).toDouble()
+        }.toFloat() + itemGap * (legendItems.size - 1)
+        var cursorX = (metrics.right - totalLegendWidth).coerceAtLeast(metrics.left)
+        val legendCenterY = 8f * density
+        for ((label, color) in legendItems) {
+            drawCircle(
+                color = color,
+                radius = dotRadius,
+                center = Offset(cursorX + dotRadius, legendCenterY),
+            )
+            cursorX += dotRadius * 2f + textGap
+            drawContext.canvas.nativeCanvas.drawText(
+                label,
+                cursorX,
+                legendCenterY + legendPaint.textSize * 0.35f,
+                legendPaint,
+            )
+            cursorX += legendPaint.measureText(label) + itemGap
+        }
+    }
+
     if (points.isEmpty()) return
 
     val normalizedXs = computeNormalizedXPositions(points.map { it.date })
@@ -341,17 +387,69 @@ fun DrawScope.drawSleepChart(
     }
 
     for (idx in points.indices) {
-        val mins = points[idx].sleepMinutes ?: continue
-        val hours = mins / 60f
+        val pt = points[idx]
+        val mins = pt.sleepMinutes ?: continue
         val x = xForNormalized(normalizedXs[idx], metrics)
-        val yTop = yForHours(hours)
-        val barColor = if (idx == selectedIndex) palette.sleepBar else palette.sleepBar.copy(alpha = 0.82f)
-        drawRoundRect(
-            color = barColor,
-            topLeft = Offset(x - barWidth / 2f, yTop),
-            size = Size(barWidth, (metrics.bottom - yTop).coerceAtLeast(1.5f * density)),
-            cornerRadius = CornerRadius(2.5f * density, 2.5f * density),
-        )
+        val left = x - barWidth / 2f
+        val right = x + barWidth / 2f
+        val alpha = if (idx == selectedIndex) 1f else 0.88f
+
+        if (!pt.hasSleepStages) {
+            val hours = mins / 60f
+            val yTop = yForHours(hours)
+            val barColor = if (idx == selectedIndex) palette.sleepBar else palette.sleepBar.copy(alpha = 0.82f)
+            drawRoundRect(
+                color = barColor,
+                topLeft = Offset(left, yTop),
+                size = Size(barWidth, (metrics.bottom - yTop).coerceAtLeast(1.5f * density)),
+                cornerRadius = CornerRadius(2.5f * density, 2.5f * density),
+            )
+        } else {
+            val deep = (pt.sleepDeepMinutes ?: 0).coerceAtLeast(0)
+            val rem = (pt.sleepRemMinutes ?: 0).coerceAtLeast(0)
+            val light = (pt.sleepLightMinutes ?: 0).coerceAtLeast(0)
+            val stageSum = deep + rem + light
+            val total = mins.coerceAtLeast(stageSum)
+            val other = (total - stageSum).coerceAtLeast(0)
+            val yTop = yForHours(total / 60f).coerceAtMost(metrics.bottom - 1.5f * density)
+
+            val barPath = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        left = left,
+                        top = yTop,
+                        right = right,
+                        bottom = metrics.bottom,
+                        cornerRadius = CornerRadius(2.5f * density, 2.5f * density),
+                    ),
+                )
+            }
+
+            if (total == 0) {
+                drawPath(path = barPath, color = palette.sleepBar.copy(alpha = alpha))
+            } else {
+                clipPath(barPath) {
+                    var cumulativeMinutes = 0
+                    val segments = listOf(
+                        deep to palette.sleepDeep,
+                        rem to palette.sleepRem,
+                        light to palette.sleepLight,
+                        other to palette.sleepBar,
+                    )
+                    for ((segMinutes, segColor) in segments) {
+                        if (segMinutes <= 0) continue
+                        val segBottom = yForHours(cumulativeMinutes / 60f)
+                        cumulativeMinutes += segMinutes
+                        val segTop = if (cumulativeMinutes >= total) yTop else yForHours(cumulativeMinutes / 60f)
+                        drawRect(
+                            color = segColor.copy(alpha = alpha),
+                            topLeft = Offset(left, segTop),
+                            size = Size(barWidth, (segBottom - segTop).coerceAtLeast(0.5f)),
+                        )
+                    }
+                }
+            }
+        }
     }
 
     if (showDateLabels) {
@@ -724,6 +822,7 @@ fun renderMoodbandChartsBitmap(
                     palette = palette,
                     selectedIndex = null,
                     showDateLabels = true,
+                    showStageLegend = points.any { it.hasSleepStages },
                     leftPadDp = leftPadDp,
                 )
             }

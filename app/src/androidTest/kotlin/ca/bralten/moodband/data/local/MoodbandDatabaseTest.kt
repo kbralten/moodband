@@ -24,6 +24,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -259,7 +260,7 @@ class MoodbandDatabaseTest {
             helper.writableDatabase.close()
 
             val migratedDb = Room.databaseBuilder(context, MoodbandDatabase::class.java, dbName)
-                .addMigrations(MoodbandDatabase.MIGRATION_1_2)
+                .addMigrations(MoodbandDatabase.MIGRATION_1_2, MoodbandDatabase.MIGRATION_2_3)
                 .allowMainThreadQueries()
                 .build()
             try {
@@ -268,6 +269,9 @@ class MoodbandDatabaseTest {
                 assertEquals(50, existing.baselineMood)
                 assertEquals("Before migration", existing.dailyNote)
                 assertEquals(emptyMap<OrthogonalIndicator, Int>(), existing.indicatorScores)
+                assertNull(existing.sleepRemMinutes)
+                assertNull(existing.sleepLightMinutes)
+                assertNull(existing.sleepDeepMinutes)
 
                 migratedRepo.saveDailyLog(
                     existing.copy(
@@ -282,5 +286,125 @@ class MoodbandDatabaseTest {
         } finally {
             context.deleteDatabase(dbName)
         }
+    }
+
+    @Test
+    fun migration2To3PreservesExistingEntriesAndSupportsSleepStages() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_2_3_test_${System.nanoTime()}.db"
+        try {
+            val helper = FrameworkSQLiteOpenHelperFactory().create(
+                SupportSQLiteOpenHelper.Configuration.builder(context)
+                    .name(dbName)
+                    .callback(
+                        object : SupportSQLiteOpenHelper.Callback(2) {
+                            override fun onCreate(db: SupportSQLiteDatabase) {
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_entries` (`date` TEXT NOT NULL, `baselineMood` INTEGER, `transientHigh` INTEGER, `transientLow` INTEGER, `dailyNote` TEXT NOT NULL, `sleepMinutes` INTEGER, `sleepSource` TEXT NOT NULL, `sleepNote` TEXT NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`date`))",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `medication_masters` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `unit` TEXT NOT NULL, `isScheduled` INTEGER NOT NULL, `scheduledDefaultDose` REAL, `scheduledDefaultNote` TEXT NOT NULL, `isPrn` INTEGER NOT NULL, `prnSingleDose` REAL, `sortOrder` INTEGER NOT NULL, `isArchived` INTEGER NOT NULL)",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_medication_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `entryDate` TEXT NOT NULL, `masterMedicationId` INTEGER, `medicationNameSnapshot` TEXT NOT NULL, `unitSnapshot` TEXT NOT NULL, `doseType` TEXT NOT NULL, `taken` INTEGER NOT NULL, `totalDose` REAL NOT NULL, `prnDoseCount` INTEGER NOT NULL, `timingNote` TEXT NOT NULL, FOREIGN KEY(`entryDate`) REFERENCES `daily_entries`(`date`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_daily_medication_logs_entryDate` ON `daily_medication_logs` (`entryDate`)",
+                                )
+                                db.execSQL(
+                                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_daily_medication_logs_entryDate_masterMedicationId_doseType` ON `daily_medication_logs` (`entryDate`, `masterMedicationId`, `doseType`)",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_indicator_logs` (`entryDate` TEXT NOT NULL, `indicatorId` TEXT NOT NULL, `severity` INTEGER NOT NULL, PRIMARY KEY(`entryDate`, `indicatorId`), FOREIGN KEY(`entryDate`) REFERENCES `daily_entries`(`date`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_daily_indicator_logs_entryDate` ON `daily_indicator_logs` (`entryDate`)",
+                                )
+                                db.execSQL(
+                                    "INSERT INTO `daily_entries` VALUES ('2026-11-23', 48, NULL, NULL, 'Before v3 migration', 430, 'HEALTH_CONNECT', '', 1000, 1000)",
+                                )
+                                db.execSQL(
+                                    "INSERT INTO `daily_indicator_logs` VALUES ('2026-11-23', 'ANXIETY', 2)",
+                                )
+                            }
+
+                            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                        },
+                    )
+                    .build(),
+            )
+            helper.writableDatabase.close()
+
+            val migratedDb = Room.databaseBuilder(context, MoodbandDatabase::class.java, dbName)
+                .addMigrations(MoodbandDatabase.MIGRATION_1_2, MoodbandDatabase.MIGRATION_2_3)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                val migratedRepo = MoodLogRepository(migratedDb.dailyLogDao(), fixedClock)
+                val existing = migratedRepo.getLogForDate(LocalDate.of(2026, 11, 23))!!
+                assertEquals(48, existing.baselineMood)
+                assertEquals(430, existing.sleepMinutes)
+                assertEquals(mapOf(OrthogonalIndicator.ANXIETY to 2), existing.indicatorScores)
+                assertNull(existing.sleepRemMinutes)
+                assertNull(existing.sleepLightMinutes)
+                assertNull(existing.sleepDeepMinutes)
+
+                migratedRepo.saveDailyLog(
+                    existing.copy(
+                        sleepRemMinutes = 95,
+                        sleepLightMinutes = 245,
+                        sleepDeepMinutes = 90,
+                    ),
+                )
+                val updated = migratedRepo.getLogForDate(LocalDate.of(2026, 11, 23))!!
+                assertEquals(95, updated.sleepRemMinutes)
+                assertEquals(245, updated.sleepLightMinutes)
+                assertEquals(90, updated.sleepDeepMinutes)
+            } finally {
+                migratedDb.close()
+            }
+        } finally {
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun sleepStagesPersistForHealthConnectAndClearOnManualOverride() = runBlocking {
+        val logDate = LocalDate.of(2026, 11, 24)
+        logRepo.saveDailyLog(
+            DailyLog(
+                date = logDate,
+                baselineMood = 50,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "",
+                sleepMinutes = 420,
+                sleepSource = SleepSource.HEALTH_CONNECT,
+                sleepNote = "",
+                sleepRemMinutes = 90,
+                sleepLightMinutes = 240,
+                sleepDeepMinutes = 90,
+            ),
+        )
+
+        val hcLoaded = logRepo.getLogForDate(logDate)!!
+        assertEquals(SleepSource.HEALTH_CONNECT, hcLoaded.sleepSource)
+        assertEquals(90, hcLoaded.sleepRemMinutes)
+        assertEquals(240, hcLoaded.sleepLightMinutes)
+        assertEquals(90, hcLoaded.sleepDeepMinutes)
+
+        // Switching to MANUAL clears stage values even if stale values are passed in
+        logRepo.saveDailyLog(
+            hcLoaded.copy(
+                sleepMinutes = 450,
+                sleepSource = SleepSource.MANUAL,
+            ),
+        )
+        val manualLoaded = logRepo.getLogForDate(logDate)!!
+        assertEquals(SleepSource.MANUAL, manualLoaded.sleepSource)
+        assertEquals(450, manualLoaded.sleepMinutes)
+        assertNull(manualLoaded.sleepRemMinutes)
+        assertNull(manualLoaded.sleepLightMinutes)
+        assertNull(manualLoaded.sleepDeepMinutes)
     }
 }

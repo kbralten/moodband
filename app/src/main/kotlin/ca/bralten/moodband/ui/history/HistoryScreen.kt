@@ -54,6 +54,7 @@ import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
+import ca.bralten.moodband.ui.common.formatSleepStagesInline
 import ca.bralten.moodband.ui.log.formatDose
 import ca.bralten.moodband.ui.theme.moodScoreColor
 import java.time.Clock
@@ -420,6 +421,19 @@ private fun HistoryEntryCard(
                         text = summaryLine,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (showSleep && entry.hasSleepStages) {
+                    Text(
+                        text = formatSleepStagesInline(
+                            deepMinutes = entry.sleepDeepMinutes,
+                            remMinutes = entry.sleepRemMinutes,
+                            lightMinutes = entry.sleepLightMinutes,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 val upwardSummary = OrthogonalIndicator.formatDaySummary(

@@ -121,15 +121,21 @@ class MoodLogRepository(
         )
 
         val dateKey = log.date.toString()
+        val effectiveSleepMinutes = log.sleepMinutes?.coerceAtLeast(0)
+        val effectiveSleepSource = if (effectiveSleepMinutes == null) SleepSource.NONE else log.sleepSource
+        val keepStages = effectiveSleepSource == SleepSource.HEALTH_CONNECT
         val entryEntity = DailyEntryEntity(
             date = dateKey,
             baselineMood = clampedBaseline,
             transientHigh = validHigh,
             transientLow = validLow,
             dailyNote = log.dailyNote.trim(),
-            sleepMinutes = log.sleepMinutes?.coerceAtLeast(0),
-            sleepSource = if (log.sleepMinutes == null) SleepSource.NONE.name else log.sleepSource.name,
+            sleepMinutes = effectiveSleepMinutes,
+            sleepSource = effectiveSleepSource.name,
             sleepNote = log.sleepNote.trim(),
+            sleepRemMinutes = if (keepStages) log.sleepRemMinutes?.coerceAtLeast(0) else null,
+            sleepLightMinutes = if (keepStages) log.sleepLightMinutes?.coerceAtLeast(0) else null,
+            sleepDeepMinutes = if (keepStages) log.sleepDeepMinutes?.coerceAtLeast(0) else null,
             createdAtEpochMillis = createdAt,
             updatedAtEpochMillis = nowMillis,
         )
@@ -201,6 +207,9 @@ class MoodLogRepository(
             sleepMinutes = entry.sleepMinutes,
             sleepSource = sleepSrc,
             sleepNote = entry.sleepNote,
+            sleepRemMinutes = entry.sleepRemMinutes,
+            sleepLightMinutes = entry.sleepLightMinutes,
+            sleepDeepMinutes = entry.sleepDeepMinutes,
             medicationLogs = medicationLogs.map { med ->
                 DailyMedicationLog(
                     id = med.id,

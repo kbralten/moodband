@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -90,7 +92,9 @@ import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.domain.mood.FieveDunnerScale
+import ca.bralten.moodband.ui.common.formatDurationCompact
 import ca.bralten.moodband.ui.common.formatLocalTime
+import ca.bralten.moodband.ui.theme.LocalChartPalette
 import ca.bralten.moodband.ui.theme.moodScoreColor
 import java.time.Instant
 import java.time.LocalDate
@@ -291,6 +295,9 @@ fun DailyLogScreen(
                         sleepMinutes = state.sleepMinutes,
                         sleepSource = state.sleepSource,
                         sleepNote = state.sleepNote,
+                        sleepRemMinutes = state.sleepRemMinutes,
+                        sleepLightMinutes = state.sleepLightMinutes,
+                        sleepDeepMinutes = state.sleepDeepMinutes,
                         hcAvailability = state.healthConnectAvailability,
                         hasHcPermission = state.hasHealthConnectPermission,
                         isFetchingHc = state.isFetchingHealthConnect,
@@ -764,6 +771,9 @@ private fun SleepEntryCard(
     sleepMinutes: Int?,
     sleepSource: SleepSource,
     sleepNote: String,
+    sleepRemMinutes: Int?,
+    sleepLightMinutes: Int?,
+    sleepDeepMinutes: Int?,
     hcAvailability: HealthConnectAvailability,
     hasHcPermission: Boolean,
     isFetchingHc: Boolean,
@@ -911,6 +921,17 @@ private fun SleepEntryCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+
+                    if (sleepSource == SleepSource.HEALTH_CONNECT &&
+                        (sleepRemMinutes != null || sleepLightMinutes != null || sleepDeepMinutes != null)
+                    ) {
+                        SleepStagesBreakdown(
+                            totalMinutes = sleepMinutes,
+                            deepMinutes = sleepDeepMinutes,
+                            remMinutes = sleepRemMinutes,
+                            lightMinutes = sleepLightMinutes,
+                        )
+                    }
                 }
 
                 SleepTrackingMode.DISABLED -> Unit
@@ -928,6 +949,133 @@ private fun SleepEntryCard(
                     .testTag("sleep_note_field"),
             )
         }
+    }
+}
+
+@Composable
+private fun SleepStagesBreakdown(
+    totalMinutes: Int?,
+    deepMinutes: Int?,
+    remMinutes: Int?,
+    lightMinutes: Int?,
+) {
+    val palette = LocalChartPalette.current
+    val deep = (deepMinutes ?: 0).coerceAtLeast(0)
+    val rem = (remMinutes ?: 0).coerceAtLeast(0)
+    val light = (lightMinutes ?: 0).coerceAtLeast(0)
+    val stageSum = deep + rem + light
+    val total = (totalMinutes ?: stageSum).coerceAtLeast(stageSum)
+    val other = (total - stageSum).coerceAtLeast(0)
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        tonalElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("sleep_stages_breakdown"),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(10.dp),
+        ) {
+            if (total > 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                ) {
+                    if (deep > 0) {
+                        Box(
+                            modifier = Modifier
+                                .weight(deep.toFloat())
+                                .fillMaxHeight()
+                                .background(palette.sleepDeep),
+                        )
+                    }
+                    if (rem > 0) {
+                        Box(
+                            modifier = Modifier
+                                .weight(rem.toFloat())
+                                .fillMaxHeight()
+                                .background(palette.sleepRem),
+                        )
+                    }
+                    if (light > 0) {
+                        Box(
+                            modifier = Modifier
+                                .weight(light.toFloat())
+                                .fillMaxHeight()
+                                .background(palette.sleepLight),
+                        )
+                    }
+                    if (other > 0) {
+                        Box(
+                            modifier = Modifier
+                                .weight(other.toFloat())
+                                .fillMaxHeight()
+                                .background(palette.sleepBar),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                SleepStageMetric(
+                    color = palette.sleepDeep,
+                    label = stringResource(R.string.sleep_stage_deep),
+                    minutes = deepMinutes,
+                    modifier = Modifier.weight(1f),
+                )
+                SleepStageMetric(
+                    color = palette.sleepRem,
+                    label = stringResource(R.string.sleep_stage_rem),
+                    minutes = remMinutes,
+                    modifier = Modifier.weight(1f),
+                )
+                SleepStageMetric(
+                    color = palette.sleepLight,
+                    label = stringResource(R.string.sleep_stage_light),
+                    minutes = lightMinutes,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleepStageMetric(
+    color: Color,
+    label: String,
+    minutes: Int?,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(color),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = minutes?.let { formatDurationCompact(it) } ?: "—",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 

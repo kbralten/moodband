@@ -50,6 +50,10 @@ object AnalyticsCalculator {
 
     val sleepValues = entries.mapNotNull { it.sleepMinutes }
     val avgSleep = if (sleepValues.isNotEmpty()) sleepValues.average() else null
+    val stageEntries = entries.filter { it.hasSleepStages }
+    val avgSleepRem = stageEntries.mapNotNull { it.sleepRemMinutes }.takeIf { it.isNotEmpty() }?.average()
+    val avgSleepLight = stageEntries.mapNotNull { it.sleepLightMinutes }.takeIf { it.isNotEmpty() }?.average()
+    val avgSleepDeep = stageEntries.mapNotNull { it.sleepDeepMinutes }.takeIf { it.isNotEmpty() }?.average()
 
     val scheduledLogs = entries.flatMap { it.medicationLogs }.filter { it.doseType == DoseType.SCHEDULED }
     val scheduledTotal = scheduledLogs.size
@@ -113,6 +117,10 @@ object AnalyticsCalculator {
       maxTransientAmplitude = maxAmplitude,
       loggedSleepDays = sleepValues.size,
       averageSleepMinutes = avgSleep,
+      loggedSleepStagesDays = stageEntries.size,
+      averageSleepRemMinutes = avgSleepRem,
+      averageSleepLightMinutes = avgSleepLight,
+      averageSleepDeepMinutes = avgSleepDeep,
       scheduledDosesTotal = scheduledTotal,
       scheduledDosesTaken = scheduledTaken,
       adherencePercent = adherencePct,
@@ -140,6 +148,9 @@ object AnalyticsCalculator {
           transientHigh = entry.transientHigh,
           transientLow = entry.transientLow,
           sleepMinutes = entry.sleepMinutes,
+          sleepRemMinutes = entry.sleepRemMinutes,
+          sleepLightMinutes = entry.sleepLightMinutes,
+          sleepDeepMinutes = entry.sleepDeepMinutes,
           scheduledTotal = scheduled.size,
           scheduledTaken = scheduled.count { it.taken },
           prnDoseEvents = prnEvents,

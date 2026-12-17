@@ -33,6 +33,7 @@ import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -318,6 +319,7 @@ class DailyLogUiTest {
         composeRule.onNodeWithTag("sleep_minutes_field").performTextInput("05")
 
         composeRule.onNodeWithText("7h 5m").assertIsDisplayed()
+        composeRule.onNodeWithTag("sleep_stages_breakdown").assertDoesNotExist()
         composeRule.onNodeWithTag("save_entry_button").performClick()
         composeRule.waitUntil(5_000) {
             !vm.uiState.value.isSaving && vm.uiState.value.hasExistingEntry
@@ -325,6 +327,71 @@ class DailyLogUiTest {
 
         val saved = runBlocking { logRepo.getLogForDate(java.time.LocalDate.of(2026, 11, 26))!! }
         assertEquals(425, saved.sleepMinutes)
+        assertNull(saved.sleepRemMinutes)
+        assertNull(saved.sleepLightMinutes)
+        assertNull(saved.sleepDeepMinutes)
+    }
+
+    @Test
+    fun healthConnectSleepStagesDisplayAndManualOverrideClearsStages() {
+        val today = java.time.LocalDate.of(2026, 11, 26)
+        runBlocking {
+            prefsRepo.setSleepTrackingMode(SleepTrackingMode.HEALTH_CONNECT)
+            logRepo.saveDailyLog(
+                ca.bralten.moodband.domain.model.DailyLog(
+                    date = today,
+                    baselineMood = 50,
+                    transientHigh = null,
+                    transientLow = null,
+                    dailyNote = "",
+                    sleepMinutes = 435,
+                    sleepSource = ca.bralten.moodband.domain.model.SleepSource.HEALTH_CONNECT,
+                    sleepNote = "",
+                    sleepRemMinutes = 95,
+                    sleepLightMinutes = 250,
+                    sleepDeepMinutes = 90,
+                ),
+            )
+        }
+
+        val vm = createViewModel()
+        composeRule.setContent {
+            MoodbandTheme {
+                DailyLogScreen(
+                    viewModel = vm,
+                    healthConnectPermissions = emptySet(),
+                    onNavigateToMedications = {},
+                )
+            }
+        }
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("sleep_stages_breakdown").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("sleep_stages_breakdown").assertIsDisplayed()
+        composeRule.onNodeWithText("1h 30m").assertIsDisplayed()
+        composeRule.onNodeWithText("1h 35m").assertIsDisplayed()
+        composeRule.onNodeWithText("4h 10m").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("daily_log_list")
+            .performScrollToNode(hasTestTag("sleep_entry_card"))
+        composeRule.onNodeWithText("Override").performClick()
+        composeRule.onNodeWithText("Manual Sleep Override").assertIsDisplayed()
+        composeRule.onNodeWithText("Save").performClick()
+
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("sleep_stages_breakdown").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("save_entry_button").performClick()
+        composeRule.waitUntil(5_000) {
+            !vm.uiState.value.isSaving && !vm.uiState.value.isDirty
+        }
+
+        val saved = runBlocking { logRepo.getLogForDate(today)!! }
+        assertEquals(ca.bralten.moodband.domain.model.SleepSource.MANUAL, saved.sleepSource)
+        assertNull(saved.sleepRemMinutes)
+        assertNull(saved.sleepLightMinutes)
+        assertNull(saved.sleepDeepMinutes)
     }
 
     @Test

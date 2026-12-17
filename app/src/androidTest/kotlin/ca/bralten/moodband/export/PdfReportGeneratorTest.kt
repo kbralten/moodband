@@ -29,15 +29,23 @@ class PdfReportGeneratorTest {
         val startDate = LocalDate.of(2026, 10, 1)
         val entries = (0 until 42).map { offset ->
             val date = startDate.plusDays(offset.toLong())
+            val isHcWithStages = offset % 2 == 0
+            val totalSleep = 390 + (offset % 120)
+            val deepSleep = if (isHcWithStages) 75 + (offset % 25) else null
+            val remSleep = if (isHcWithStages) 85 + (offset % 20) else null
+            val lightSleep = if (isHcWithStages) (totalSleep - (deepSleep ?: 0) - (remSleep ?: 0)).coerceAtLeast(0) else null
             DailyLog(
                 date = date,
                 baselineMood = 45 + (offset % 25),
                 transientHigh = if (offset % 3 == 0) 78 else null,
                 transientLow = if (offset % 4 == 0) 32 else null,
                 dailyNote = "Detailed clinical context note for day $offset with enough length to wrap across lines cleanly.",
-                sleepMinutes = 390 + (offset % 120),
-                sleepSource = SleepSource.MANUAL,
+                sleepMinutes = totalSleep,
+                sleepSource = if (isHcWithStages) SleepSource.HEALTH_CONNECT else SleepSource.MANUAL,
                 sleepNote = if (offset % 2 == 0) "Woke briefly at 3am" else "",
+                sleepRemMinutes = remSleep,
+                sleepLightMinutes = lightSleep,
+                sleepDeepMinutes = deepSleep,
                 medicationLogs = listOf(
                     DailyMedicationLog(
                         entryDate = date,

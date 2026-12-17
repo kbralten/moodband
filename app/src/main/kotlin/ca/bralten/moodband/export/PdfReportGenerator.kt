@@ -23,12 +23,14 @@ import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PdfExportRange
 import ca.bralten.moodband.ui.charts.renderMoodbandChartsBitmap
+import ca.bralten.moodband.ui.common.formatSleepStagesInline
 import java.io.File
 import java.io.FileOutputStream
 import java.time.Clock
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -197,8 +199,13 @@ class PdfReportGenerator(
                 null
             }
 
+            val hasSleepStagesSummary = includeSleep && summary.loggedSleepStagesDays > 0
             val boxTop = cursorY
-            val baseBoxHeight = if (includeSleep) 68f else 52f
+            val baseBoxHeight = when {
+                hasSleepStagesSummary -> 84f
+                includeSleep -> 68f
+                else -> 52f
+            }
             val boxHeight = if (indicatorSummaryLayout != null) {
                 baseBoxHeight + indicatorSummaryLayout.height + 6f
             } else {
@@ -246,9 +253,26 @@ class PdfReportGenerator(
                     "${mins / 60}h ${mins % 60}m (${summary.loggedSleepDays}d)"
                 } ?: "—"
                 canvas.drawText("Average Sleep (Wake-Up Attribution): $sleepAvg", MARGIN + 10f, boxTop + 54f, statPaint)
+                if (hasSleepStagesSummary) {
+                    val stagesAvgText = formatSleepStagesInline(
+                        deepMinutes = summary.averageSleepDeepMinutes?.roundToInt(),
+                        remMinutes = summary.averageSleepRemMinutes?.roundToInt(),
+                        lightMinutes = summary.averageSleepLightMinutes?.roundToInt(),
+                    )
+                    canvas.drawText(
+                        "Avg Stages (${summary.loggedSleepStagesDays}d): $stagesAvgText",
+                        MARGIN + 10f,
+                        boxTop + 70f,
+                        statPaint,
+                    )
+                }
             }
             if (indicatorSummaryLayout != null) {
-                val indicatorTopY = boxTop + (if (includeSleep) 64f else 48f)
+                val indicatorTopY = boxTop + when {
+                    hasSleepStagesSummary -> 80f
+                    includeSleep -> 64f
+                    else -> 48f
+                }
                 canvas.withTranslation(x = MARGIN + 10f, y = indicatorTopY) {
                     indicatorSummaryLayout.draw(this)
                 }
@@ -480,6 +504,17 @@ class PdfReportGenerator(
         return if (includeSleep) {
             val sleepText = buildString {
                 append(entry.sleepMinutes?.let { "${it / 60}h ${it % 60}m" } ?: "—")
+                if (entry.hasSleepStages) {
+                    append(
+                        "\n${
+                            formatSleepStagesInline(
+                                deepMinutes = entry.sleepDeepMinutes,
+                                remMinutes = entry.sleepRemMinutes,
+                                lightMinutes = entry.sleepLightMinutes,
+                            )
+                        }",
+                    )
+                }
                 if (entry.sleepNote.isNotBlank()) {
                     append("\n${entry.sleepNote}")
                 }

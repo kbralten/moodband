@@ -53,6 +53,9 @@ data class DailyLogUiState(
     val sleepMinutes: Int? = null,
     val sleepSource: SleepSource = SleepSource.NONE,
     val sleepNote: String = "",
+    val sleepRemMinutes: Int? = null,
+    val sleepLightMinutes: Int? = null,
+    val sleepDeepMinutes: Int? = null,
     val medicationLogs: List<DailyMedicationLog> = emptyList(),
     val indicatorScores: Map<OrthogonalIndicator, Int> = emptyMap(),
     val activeMedMasters: List<MedicationMaster> = emptyList(),
@@ -235,6 +238,9 @@ class DailyLogViewModel(
                     sleepMinutes = existing?.sleepMinutes,
                     sleepSource = existing?.sleepSource ?: SleepSource.NONE,
                     sleepNote = existing?.sleepNote.orEmpty(),
+                    sleepRemMinutes = existing?.sleepRemMinutes,
+                    sleepLightMinutes = existing?.sleepLightMinutes,
+                    sleepDeepMinutes = existing?.sleepDeepMinutes,
                     medicationLogs = draftMedLogs,
                     indicatorScores = existing?.indicatorScores.orEmpty(),
                     activeMedMasters = activeMeds,
@@ -312,6 +318,9 @@ class DailyLogViewModel(
             state.copy(
                 sleepMinutes = clean,
                 sleepSource = if (clean == null) SleepSource.NONE else SleepSource.MANUAL,
+                sleepRemMinutes = null,
+                sleepLightMinutes = null,
+                sleepDeepMinutes = null,
                 isDirty = true,
                 sleepSyncVersion = if (fromExternalDialog) state.sleepSyncVersion + 1 else state.sleepSyncVersion,
             )
@@ -347,17 +356,26 @@ class DailyLogViewModel(
                 return@launch
             }
 
-            when (val result = healthConnectRepository.fetchSleepMinutesForWakeDate(targetDate)) {
+            when (val result = healthConnectRepository.fetchSleepForWakeDate(targetDate)) {
                 is SleepFetchResult.Success -> {
                     _uiState.update { state ->
                         if (state.selectedDate != targetDate) return@update state
-                        if (result.minutes != null) {
+                        val sleepData = result.data
+                        if (sleepData != null) {
+                            val changed = sleepData.totalMinutes != state.sleepMinutes ||
+                                sleepData.remMinutes != state.sleepRemMinutes ||
+                                sleepData.lightMinutes != state.sleepLightMinutes ||
+                                sleepData.deepMinutes != state.sleepDeepMinutes ||
+                                state.sleepSource != SleepSource.HEALTH_CONNECT
                             state.copy(
-                                sleepMinutes = result.minutes,
+                                sleepMinutes = sleepData.totalMinutes,
                                 sleepSource = SleepSource.HEALTH_CONNECT,
+                                sleepRemMinutes = sleepData.remMinutes,
+                                sleepLightMinutes = sleepData.lightMinutes,
+                                sleepDeepMinutes = sleepData.deepMinutes,
                                 isFetchingHealthConnect = false,
                                 healthConnectStatusMessage = if (!autoOnly) "Synced from Health Connect." else null,
-                                isDirty = state.isDirty || !autoOnly || result.minutes != state.sleepMinutes,
+                                isDirty = state.isDirty || !autoOnly || changed,
                                 sleepSyncVersion = state.sleepSyncVersion + 1,
                             )
                         } else {
@@ -500,6 +518,9 @@ class DailyLogViewModel(
                 sleepMinutes = state.sleepMinutes,
                 sleepSource = state.sleepSource,
                 sleepNote = state.sleepNote,
+                sleepRemMinutes = state.sleepRemMinutes,
+                sleepLightMinutes = state.sleepLightMinutes,
+                sleepDeepMinutes = state.sleepDeepMinutes,
                 medicationLogs = state.medicationLogs,
                 indicatorScores = state.indicatorScores,
             )
@@ -508,6 +529,10 @@ class DailyLogViewModel(
             _uiState.update {
                 it.copy(
                     hasExistingEntry = true,
+                    sleepSource = reloaded?.sleepSource ?: it.sleepSource,
+                    sleepRemMinutes = reloaded?.sleepRemMinutes,
+                    sleepLightMinutes = reloaded?.sleepLightMinutes,
+                    sleepDeepMinutes = reloaded?.sleepDeepMinutes,
                     medicationLogs = reloaded?.medicationLogs ?: it.medicationLogs,
                     indicatorScores = reloaded?.indicatorScores ?: it.indicatorScores,
                     isDirty = false,

@@ -41,7 +41,7 @@
 
     <!-- Health Connect Rationale -->
     <string name="hc_rationale_title">Moodband &amp; Health Connect</string>
-    <string name="hc_rationale_body_primary">Moodband reads your Sleep Sessions strictly on-device so you can correlate prior-night sleep duration with your Fieve-Dunner mood ratings.</string>
+    <string name="hc_rationale_body_primary">Moodband reads your Sleep Sessions (including REM, Light, and Deep sleep stages) strictly on-device so you can correlate prior-night sleep duration and restorative sleep with your Fieve-Dunner mood ratings.</string>
     <string name="hc_rationale_body_privacy">Your sleep and mood records never leave your phone—there are no cloud accounts, analytics trackers, or external uploads.</string>
 
     <!-- Daily Log Screen -->
@@ -76,6 +76,9 @@
     <string name="log_grant_hc_permission">Grant Health Connect Sleep Permission</string>
     <string name="log_hc_unavailable_msg">Health Connect is unavailable or requires update; use Override for manual entry.</string>
     <string name="log_sleep_override_title">Manual Sleep Override</string>
+    <string name="sleep_stage_deep">Deep</string>
+    <string name="sleep_stage_rem">REM</string>
+    <string name="sleep_stage_light">Light</string>
     <string name="log_medications_title">Medications</string>
     <string name="log_meds_empty">No medications logged for this day. Tap Additional Medication below or configure defaults in Manage.</string>
     <string name="log_meds_scheduled_header">Scheduled / Maintenance</string>
@@ -148,6 +151,7 @@
     <string name="insights_stat_no_swings">No swings logged</string>
     <string name="insights_stat_med_adherence">Med Adherence</string>
     <string name="insights_stat_avg_sleep">Average Sleep Duration</string>
+    <string name="insights_stat_sleep_stages_note">%1$d night(s) with Health Connect stages</string>
     <string name="insights_stat_indicators_title">Orthogonal Indicators</string>
     <string name="insights_export_pdf_cta">Export Clinician PDF Report</string>
 
@@ -179,7 +183,7 @@
     <string name="settings_sleep_manual">Manual Entry</string>
     <string name="settings_sleep_manual_desc">Enter sleep duration and sleep notes manually.</string>
     <string name="settings_sleep_hc">Health Connect</string>
-    <string name="settings_sleep_hc_desc">Auto-import prior-night SleepSessionRecord duration.</string>
+    <string name="settings_sleep_hc_desc">Auto-import prior-night SleepSessionRecord duration and REM/Light/Deep stages.</string>
     <string name="settings_manual_sleep_timing">Manual Sleep Check-in Timing</string>
     <string name="settings_manual_morning_reminder">Dedicated Morning Reminder</string>
     <string name="settings_morning_reminder_time">Morning Reminder Time</string>

@@ -76,6 +76,12 @@ object MoodbandSemanticColors {
 
     val SleepAccentLight = Color(0xFF4F619B)
     val SleepAccentDark = Color(0xFF9EB0EE)
+    val SleepDeepLight = Color(0xFF283A8A)
+    val SleepDeepDark = Color(0xFF536BD1)
+    val SleepRemLight = Color(0xFF1F92A8)
+    val SleepRemDark = Color(0xFF4EC5D9)
+    val SleepLightStageLight = Color(0xFF9EB0DF)
+    val SleepLightStageDark = Color(0xFFB7C6F0)
     val MedScheduledLight = Color(0xFF2E7D6B)
     val MedScheduledDark = Color(0xFF7ACBB7)
     val MedPrnLight = Color(0xFFC76D3B)

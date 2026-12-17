@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import ca.bralten.moodband.domain.model.ChartDayPoint
 import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
+import ca.bralten.moodband.ui.common.formatSleepStagesInline
 import ca.bralten.moodband.ui.theme.LocalChartPalette
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -153,6 +154,20 @@ fun MoodBandTimelineChart(
                         text = moodText,
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    if (showSleepSubplot && selected.hasSleepStages) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Sleep stages: ${
+                                formatSleepStagesInline(
+                                    deepMinutes = selected.sleepDeepMinutes,
+                                    remMinutes = selected.sleepRemMinutes,
+                                    lightMinutes = selected.sleepLightMinutes,
+                                )
+                            }",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
                     val upwardSummary = OrthogonalIndicator.formatDaySummary(
                         selected.indicatorScores,
                         IndicatorPolarity.UPWARD,
@@ -333,7 +348,18 @@ fun MoodBandTimelineChart(
             LegendDot(color = palette.whiskerHigh, label = "High Swing")
             LegendDot(color = palette.whiskerLow, label = "Low Swing")
             if (showSleepSubplot) {
-                LegendDot(color = palette.sleepBar, label = "Sleep")
+                val hasStagePoints = points.any { it.hasSleepStages }
+                val hasUnstagedSleep = points.any { it.sleepMinutes != null && !it.hasSleepStages }
+                if (hasStagePoints) {
+                    LegendDot(color = palette.sleepDeep, label = "Deep")
+                    LegendDot(color = palette.sleepRem, label = "REM")
+                    LegendDot(color = palette.sleepLight, label = "Light")
+                    if (hasUnstagedSleep) {
+                        LegendDot(color = palette.sleepBar, label = "Sleep")
+                    }
+                } else {
+                    LegendDot(color = palette.sleepBar, label = "Sleep")
+                }
             }
             LegendDot(color = palette.medPrnMarker, label = "PRN")
             if (activeIndicators.isNotEmpty()) {
