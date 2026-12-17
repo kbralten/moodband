@@ -32,8 +32,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ca.bralten.moodband.domain.model.ChartDayPoint
+import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.ui.theme.LocalChartPalette
 import java.time.format.DateTimeFormatter
@@ -55,6 +57,12 @@ fun MoodBandTimelineChart(
     var selectedIndex by remember(points) { mutableStateOf<Int?>(null) }
     val normalizedXs = remember(points) { computeNormalizedXPositions(points.map { it.date }) }
     val leftPadDp = if (activeIndicators.isNotEmpty()) HEATMAP_CHART_LEFT_PAD_DP else DEFAULT_CHART_LEFT_PAD_DP
+    val upwardIndicators = remember(activeIndicators) {
+        activeIndicators.filter { it.polarity == IndicatorPolarity.UPWARD }
+    }
+    val downwardIndicators = remember(activeIndicators) {
+        activeIndicators.filter { it.polarity == IndicatorPolarity.DOWNWARD }
+    }
 
     fun resolveTappedIndex(tapX: Float, widthPx: Float): Int? {
         if (points.isEmpty() || normalizedXs.isEmpty()) return null
@@ -145,17 +153,72 @@ fun MoodBandTimelineChart(
                         text = moodText,
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    val indicatorSummary = OrthogonalIndicator.formatDaySummary(selected.indicatorScores)
-                    if (indicatorSummary.isNotBlank()) {
+                    val upwardSummary = OrthogonalIndicator.formatDaySummary(
+                        selected.indicatorScores,
+                        IndicatorPolarity.UPWARD,
+                    )
+                    val downwardSummary = OrthogonalIndicator.formatDaySummary(
+                        selected.indicatorScores,
+                        IndicatorPolarity.DOWNWARD,
+                    )
+                    if (OrthogonalIndicator.isMixedStateDay(selected.indicatorScores)) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Indicators: $indicatorSummary",
+                            text = "Mixed state pattern (upward ≥2 + distress ≥2)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (upwardSummary.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Upward: $upwardSummary",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                    if (downwardSummary.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Distress: $downwardSummary",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
                 }
             }
+        }
+
+        if (upwardIndicators.isNotEmpty()) {
+            Text(
+                text = "Upward / Activation (0–3)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = leftPadDp.dp, bottom = 2.dp),
+            )
+            val upwardHeightDp = (upwardIndicators.size * 18 + 8).dp
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(upwardHeightDp)
+                    .pointerInput(points, leftPadDp) {
+                        detectTapGestures { offset ->
+                            val idx = resolveTappedIndex(offset.x, size.width.toFloat())
+                            selectedIndex = if (selectedIndex == idx) null else idx
+                        }
+                    },
+            ) {
+                drawIndicatorHeatmapTrack(
+                    points = points,
+                    indicators = upwardIndicators,
+                    palette = palette,
+                    selectedIndex = selectedIndex,
+                    showDateLabels = false,
+                    leftPadDp = leftPadDp,
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
         }
 
         Canvas(
@@ -173,20 +236,20 @@ fun MoodBandTimelineChart(
                 points = points,
                 palette = palette,
                 selectedIndex = selectedIndex,
-                showDateLabels = !showSleepSubplot && activeIndicators.isEmpty(),
+                showDateLabels = !showSleepSubplot && downwardIndicators.isEmpty(),
                 leftPadDp = leftPadDp,
             )
         }
 
-        if (activeIndicators.isNotEmpty()) {
+        if (downwardIndicators.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Orthogonal Indicators (0–3)",
+                text = "Downward / Distress (0–3)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = leftPadDp.dp, bottom = 2.dp),
             )
-            val heatmapHeightDp = (activeIndicators.size * 18 + if (!showSleepSubplot) 24 else 8).dp
+            val heatmapHeightDp = (downwardIndicators.size * 18 + if (!showSleepSubplot) 24 else 8).dp
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -200,7 +263,7 @@ fun MoodBandTimelineChart(
             ) {
                 drawIndicatorHeatmapTrack(
                     points = points,
-                    indicators = activeIndicators,
+                    indicators = downwardIndicators,
                     palette = palette,
                     selectedIndex = selectedIndex,
                     showDateLabels = !showSleepSubplot,
@@ -275,9 +338,16 @@ fun MoodBandTimelineChart(
             LegendDot(color = palette.medPrnMarker, label = "PRN")
             if (activeIndicators.isNotEmpty()) {
                 LegendDot(color = palette.heatmapLevel0, label = "0")
-                LegendDot(color = palette.heatmapLevel1, label = "1")
-                LegendDot(color = palette.heatmapLevel2, label = "2")
-                LegendDot(color = palette.heatmapLevel3, label = "3")
+            }
+            if (upwardIndicators.isNotEmpty()) {
+                LegendDot(color = palette.upwardHeatmapLevel1, label = "Up 1")
+                LegendDot(color = palette.upwardHeatmapLevel2, label = "Up 2")
+                LegendDot(color = palette.upwardHeatmapLevel3, label = "Up 3")
+            }
+            if (downwardIndicators.isNotEmpty()) {
+                LegendDot(color = palette.heatmapLevel1, label = "Dis 1")
+                LegendDot(color = palette.heatmapLevel2, label = "Dis 2")
+                LegendDot(color = palette.heatmapLevel3, label = "Dis 3")
             }
         }
     }

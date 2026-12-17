@@ -13,6 +13,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import ca.bralten.moodband.domain.model.IndicatorPolarity
 
 private val LightColorScheme = lightColorScheme(
     primary = PrimaryLight,
@@ -90,12 +91,25 @@ data class ChartPalette(
     val heatmapLevel1: Color,
     val heatmapLevel2: Color,
     val heatmapLevel3: Color,
+    val upwardHeatmapLevel1: Color,
+    val upwardHeatmapLevel2: Color,
+    val upwardHeatmapLevel3: Color,
 ) {
-    fun heatmapColor(severity: Int): Color = when {
+    fun heatmapColor(
+        severity: Int,
+        polarity: IndicatorPolarity = IndicatorPolarity.DOWNWARD,
+    ): Color = when {
         severity <= 0 -> heatmapLevel0
-        severity == 1 -> heatmapLevel1
-        severity == 2 -> heatmapLevel2
-        else -> heatmapLevel3
+        polarity == IndicatorPolarity.UPWARD -> when (severity) {
+            1 -> upwardHeatmapLevel1
+            2 -> upwardHeatmapLevel2
+            else -> upwardHeatmapLevel3
+        }
+        else -> when (severity) {
+            1 -> heatmapLevel1
+            2 -> heatmapLevel2
+            else -> heatmapLevel3
+        }
     }
 
     companion object {
@@ -120,6 +134,9 @@ data class ChartPalette(
             heatmapLevel1 = Color(0xFFE9B949),
             heatmapLevel2 = Color(0xFFD96B27),
             heatmapLevel3 = Color(0xFFB3261E),
+            upwardHeatmapLevel1 = Color(0xFF7FD1C8),
+            upwardHeatmapLevel2 = Color(0xFF269B94),
+            upwardHeatmapLevel3 = Color(0xFF006B66),
         )
 
         fun dark(): ChartPalette = ChartPalette(
@@ -143,6 +160,9 @@ data class ChartPalette(
             heatmapLevel1 = Color(0xFFD4A742),
             heatmapLevel2 = Color(0xFFE8864A),
             heatmapLevel3 = Color(0xFFE5534B),
+            upwardHeatmapLevel1 = Color(0xFF2E6E6B),
+            upwardHeatmapLevel2 = Color(0xFF2FA8A1),
+            upwardHeatmapLevel3 = Color(0xFF5CE1D8),
         )
 
         fun print(): ChartPalette = ChartPalette(
@@ -166,6 +186,9 @@ data class ChartPalette(
             heatmapLevel1 = Color(0xFFE6B54C),
             heatmapLevel2 = Color(0xFFD46324),
             heatmapLevel3 = Color(0xFFAE2019),
+            upwardHeatmapLevel1 = Color(0xFF8CD4CC),
+            upwardHeatmapLevel2 = Color(0xFF28968F),
+            upwardHeatmapLevel3 = Color(0xFF0A6661),
         )
     }
 }

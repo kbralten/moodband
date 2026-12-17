@@ -332,6 +332,7 @@ class DailyLogUiTest {
         runBlocking {
             prefsRepo.setEnabledIndicators(
                 setOf(
+                    OrthogonalIndicator.RACING_CROWDED_THOUGHTS,
                     OrthogonalIndicator.TRAPPED_PANICKED,
                     OrthogonalIndicator.SPIRALING_RUMINATION,
                 ),
@@ -353,7 +354,18 @@ class DailyLogUiTest {
             composeRule.onAllNodesWithTag("orthogonal_indicators_card").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Scroll to indicators card and tap level 2 for Trapped/Panicked; leave Spiraling at default 0
+        composeRule.onNodeWithTag("daily_log_list")
+            .performScrollToNode(hasTestTag("indicators_section_UPWARD"))
+        composeRule.onNodeWithTag("indicators_section_UPWARD").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_log_list")
+            .performScrollToNode(hasTestTag("indicators_section_DOWNWARD"))
+        composeRule.onNodeWithTag("indicators_section_DOWNWARD").assertIsDisplayed()
+
+        // Tap level 3 for Racing/Crowded Thoughts and level 2 for Trapped/Panicked; leave Spiraling at 0
+        composeRule.onNodeWithTag("daily_log_list")
+            .performScrollToNode(hasTestTag("indicator_RACING_CROWDED_THOUGHTS_3"))
+        composeRule.onNodeWithTag("indicator_RACING_CROWDED_THOUGHTS_3").performClick()
+
         composeRule.onNodeWithTag("daily_log_list")
             .performScrollToNode(hasTestTag("indicator_TRAPPED_PANICKED_2"))
         composeRule.onNodeWithTag("indicator_TRAPPED_PANICKED_2").performClick()
@@ -364,6 +376,12 @@ class DailyLogUiTest {
         }
 
         val saved = runBlocking { logRepo.getLogForDate(java.time.LocalDate.of(2026, 11, 26))!! }
-        assertEquals(mapOf(OrthogonalIndicator.TRAPPED_PANICKED to 2), saved.indicatorScores)
+        assertEquals(
+            mapOf(
+                OrthogonalIndicator.RACING_CROWDED_THOUGHTS to 3,
+                OrthogonalIndicator.TRAPPED_PANICKED to 2,
+            ),
+            saved.indicatorScores,
+        )
     }
 }

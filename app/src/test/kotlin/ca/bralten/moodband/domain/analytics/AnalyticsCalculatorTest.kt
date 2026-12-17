@@ -177,4 +177,66 @@ class AnalyticsCalculatorTest {
         assertEquals(mapOf(OrthogonalIndicator.TRAPPED_PANICKED to 3), chartPoints[1].indicatorScores)
         assertEquals(emptyMap<OrthogonalIndicator, Int>(), chartPoints[2].indicatorScores)
     }
+
+    @Test
+    fun `summarize tracks upward, downward, and mixed-state indicator days`() {
+        val d1 = LocalDate.of(2026, 11, 10)
+        val d2 = LocalDate.of(2026, 11, 11)
+        val d3 = LocalDate.of(2026, 11, 12)
+        val entries = listOf(
+            // Pure upward
+            DailyLog(
+                date = d1,
+                baselineMood = 62,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "",
+                sleepMinutes = null,
+                sleepSource = SleepSource.NONE,
+                sleepNote = "",
+                indicatorScores = mapOf(
+                    OrthogonalIndicator.RACING_CROWDED_THOUGHTS to 2,
+                    OrthogonalIndicator.DECREASED_NEED_FOR_SLEEP to 2,
+                ),
+            ),
+            // Mixed state (upward >=2 and downward >=2)
+            DailyLog(
+                date = d2,
+                baselineMood = 52,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "",
+                sleepMinutes = null,
+                sleepSource = SleepSource.NONE,
+                sleepNote = "",
+                indicatorScores = mapOf(
+                    OrthogonalIndicator.RACING_CROWDED_THOUGHTS to 2,
+                    OrthogonalIndicator.IMPULSIVITY to 2,
+                    OrthogonalIndicator.TRAPPED_PANICKED to 3,
+                    OrthogonalIndicator.IRRITABILITY to 2,
+                ),
+            ),
+            // Mild upward + severe downward -> not mixed at default minSeverity = 2
+            DailyLog(
+                date = d3,
+                baselineMood = 48,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "",
+                sleepMinutes = null,
+                sleepSource = SleepSource.NONE,
+                sleepNote = "",
+                indicatorScores = mapOf(
+                    OrthogonalIndicator.HYPERFOCUS_TUNNEL_VISION to 1,
+                    OrthogonalIndicator.DISTRESS to 3,
+                ),
+            ),
+        )
+
+        val summary = AnalyticsCalculator.summarize(entries)
+        assertEquals(3, summary.daysWithAnyIndicator)
+        assertEquals(3, summary.daysWithUpwardIndicator)
+        assertEquals(2, summary.daysWithDownwardIndicator)
+        assertEquals(1, summary.mixedStateIndicatorDays)
+    }
 }

@@ -19,6 +19,7 @@ import androidx.core.graphics.withTranslation
 import ca.bralten.moodband.domain.analytics.AnalyticsCalculator
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PdfExportRange
 import ca.bralten.moodband.ui.charts.renderMoodbandChartsBitmap
@@ -150,23 +151,42 @@ class PdfReportGenerator(
 
             val statPaint = TextPaint(bodyPaint).apply { textSize = 9.5f }
             val indicatorSummaryLayout = if (reportIndicators.isNotEmpty()) {
-                val indicatorSummaryLine = if (summary.indicatorIncidences.isEmpty()) {
-                    "Orthogonal Indicators (≥1): None recorded"
-                } else {
-                    val parts = reportIndicators.mapNotNull { ind ->
-                        val inc = summary.indicatorIncidences[ind] ?: return@mapNotNull null
-                        if (inc.moderateOrSevereDays > 0) {
-                            "${ind.shortLabel} ${inc.daysPresent}d (${inc.moderateOrSevereDays}≥2)"
-                        } else {
-                            "${ind.shortLabel} ${inc.daysPresent}d"
-                        }
+                val upwardReport = reportIndicators.filter { it.polarity == IndicatorPolarity.UPWARD }
+                val downwardReport = reportIndicators.filter { it.polarity == IndicatorPolarity.DOWNWARD }
+                val lines = buildList {
+                    if (summary.mixedStateIndicatorDays > 0) {
+                        add("Mixed-State Days (Upward ≥2 & Distress ≥2): ${summary.mixedStateIndicatorDays}d")
                     }
-                    "Orthogonal Indicators (≥1, ${summary.daysWithAnyIndicator}d total): ${parts.joinToString(", ")}"
+                    if (upwardReport.isNotEmpty()) {
+                        val parts = upwardReport.mapNotNull { ind ->
+                            val inc = summary.indicatorIncidences[ind] ?: return@mapNotNull null
+                            if (inc.moderateOrSevereDays > 0) {
+                                "${ind.shortLabel} ${inc.daysPresent}d (${inc.moderateOrSevereDays}≥2)"
+                            } else {
+                                "${ind.shortLabel} ${inc.daysPresent}d"
+                            }
+                        }
+                        val detail = if (parts.isEmpty()) "None recorded" else parts.joinToString(", ")
+                        add("Upward (≥1, ${summary.daysWithUpwardIndicator}d): $detail")
+                    }
+                    if (downwardReport.isNotEmpty()) {
+                        val parts = downwardReport.mapNotNull { ind ->
+                            val inc = summary.indicatorIncidences[ind] ?: return@mapNotNull null
+                            if (inc.moderateOrSevereDays > 0) {
+                                "${ind.shortLabel} ${inc.daysPresent}d (${inc.moderateOrSevereDays}≥2)"
+                            } else {
+                                "${ind.shortLabel} ${inc.daysPresent}d"
+                            }
+                        }
+                        val detail = if (parts.isEmpty()) "None recorded" else parts.joinToString(", ")
+                        add("Distress (≥1, ${summary.daysWithDownwardIndicator}d): $detail")
+                    }
                 }
+                val indicatorSummaryText = lines.joinToString("\n")
                 StaticLayout.Builder.obtain(
-                    indicatorSummaryLine,
+                    indicatorSummaryText,
                     0,
-                    indicatorSummaryLine.length,
+                    indicatorSummaryText.length,
                     statPaint,
                     (CONTENT_WIDTH - 20f).toInt().coerceAtLeast(100),
                 )
@@ -240,7 +260,7 @@ class PdfReportGenerator(
             cursorY += 8f
 
             val baseChartHeightPt = if (includeSleep) 270f else 195f
-            val extraIndicatorChartPt = (reportIndicators.size * 14f).coerceAtMost(140f)
+            val extraIndicatorChartPt = (reportIndicators.size * 14f).coerceAtMost(185f)
             val maxAvailableChartPt = (FOOTER_Y - 12f - cursorY).coerceAtLeast(160f)
             val chartHeightPt = (baseChartHeightPt + extraIndicatorChartPt).coerceAtMost(maxAvailableChartPt)
             val chartBitmap = renderMoodbandChartsBitmap(
@@ -293,12 +313,40 @@ class PdfReportGenerator(
                     }
                     val rowHeight = (layouts.maxOf { it.height } + 10f).coerceAtLeast(22f)
 
-                    val indicatorSummary = OrthogonalIndicator.formatDaySummary(entry.indicatorScores)
-                    val subLayout = if (indicatorSummary.isNotBlank()) {
-                        val prefix = "Indicators: "
-                        val spannable = SpannableStringBuilder(prefix).apply {
-                            setSpan(StyleSpan(Typeface.BOLD), 0, prefix.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            append(indicatorSummary)
+                    val upwardDaySummary = OrthogonalIndicator.formatDaySummary(
+                        entry.indicatorScores,
+                        IndicatorPolarity.UPWARD,
+                    )
+                    val downwardDaySummary = OrthogonalIndicator.formatDaySummary(
+                        entry.indicatorScores,
+                        IndicatorPolarity.DOWNWARD,
+                    )
+                    val isMixedDay = OrthogonalIndicator.isMixedStateDay(entry.indicatorScores)
+                    val subLayout = if (upwardDaySummary.isNotBlank() || downwardDaySummary.isNotBlank()) {
+                        val spannable = SpannableStringBuilder().apply {
+                            if (isMixedDay) {
+                                val mixedTag = "[Mixed] "
+                                val start = length
+                                append(mixedTag)
+                                setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            }
+                            if (upwardDaySummary.isNotBlank()) {
+                                val upPrefix = "Upward: "
+                                val start = length
+                                append(upPrefix)
+                                setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                append(upwardDaySummary)
+                            }
+                            if (upwardDaySummary.isNotBlank() && downwardDaySummary.isNotBlank()) {
+                                append("   •   ")
+                            }
+                            if (downwardDaySummary.isNotBlank()) {
+                                val downPrefix = "Distress: "
+                                val start = length
+                                append(downPrefix)
+                                setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                append(downwardDaySummary)
+                            }
                         }
                         StaticLayout.Builder.obtain(
                             spannable,

@@ -51,6 +51,7 @@ import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.ui.log.formatDose
@@ -421,12 +422,26 @@ private fun HistoryEntryCard(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                val indicatorSummary = OrthogonalIndicator.formatDaySummary(entry.indicatorScores)
-                if (indicatorSummary.isNotBlank()) {
+                val upwardSummary = OrthogonalIndicator.formatDaySummary(
+                    entry.indicatorScores,
+                    IndicatorPolarity.UPWARD,
+                )
+                val downwardSummary = OrthogonalIndicator.formatDaySummary(
+                    entry.indicatorScores,
+                    IndicatorPolarity.DOWNWARD,
+                )
+                val isMixed = OrthogonalIndicator.isMixedStateDay(entry.indicatorScores)
+                if (isMixed || upwardSummary.isNotBlank() || downwardSummary.isNotBlank()) {
+                    val indicatorLine = buildString {
+                        if (isMixed) append("Mixed state • ")
+                        if (upwardSummary.isNotBlank()) append("↑ $upwardSummary")
+                        if (upwardSummary.isNotBlank() && downwardSummary.isNotBlank()) append("  ")
+                        if (downwardSummary.isNotBlank()) append("↓ $downwardSummary")
+                    }
                     Text(
-                        text = indicatorSummary,
+                        text = indicatorLine,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary,
+                        color = if (isMixed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

@@ -138,6 +138,9 @@ data class AnalyticsSummary(
   val prnTotalEvents: Int,
   val prnDaysCount: Int,
   val daysWithAnyIndicator: Int = 0,
+  val daysWithUpwardIndicator: Int = 0,
+  val daysWithDownwardIndicator: Int = 0,
+  val mixedStateIndicatorDays: Int = 0,
   val indicatorIncidences: Map<OrthogonalIndicator, IndicatorIncidence> = emptyMap(),
 )
 

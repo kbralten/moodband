@@ -38,6 +38,7 @@ import ca.bralten.moodband.domain.analytics.AnalyticsCalculator
 import ca.bralten.moodband.domain.model.AnalyticsSummary
 import ca.bralten.moodband.domain.model.AnalyticsWindow
 import ca.bralten.moodband.domain.model.ChartDayPoint
+import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.ui.charts.MoodBandTimelineChart
@@ -272,6 +273,9 @@ private fun OrthogonalIndicatorsSummaryCard(
     indicators: List<OrthogonalIndicator>,
     summary: AnalyticsSummary,
 ) {
+    val upward = indicators.filter { it.polarity == IndicatorPolarity.UPWARD }
+    val downward = indicators.filter { it.polarity == IndicatorPolarity.DOWNWARD }
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -288,33 +292,71 @@ private fun OrthogonalIndicatorsSummaryCard(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
             )
-            for (indicator in indicators) {
-                val incidence = summary.indicatorIncidences[indicator]
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = indicator.displayName,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    val detail = if (incidence == null) {
-                        "0d"
-                    } else if (incidence.moderateOrSevereDays > 0) {
-                        "${incidence.daysPresent}d (${incidence.moderateOrSevereDays} mod/sev)"
-                    } else {
-                        "${incidence.daysPresent}d (mild)"
-                    }
-                    Text(
-                        text = detail,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = if (incidence != null && incidence.moderateOrSevereDays > 0) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
+            if (summary.mixedStateIndicatorDays > 0) {
+                Text(
+                    text = "${summary.mixedStateIndicatorDays} mixed-state day(s) (upward ≥2 & distress ≥2)",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (upward.isNotEmpty()) {
+                Text(
+                    text = IndicatorPolarity.UPWARD.title,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+                for (indicator in upward) {
+                    IndicatorIncidenceSummaryRow(indicator, summary)
+                }
+            }
+            if (downward.isNotEmpty()) {
+                Text(
+                    text = IndicatorPolarity.DOWNWARD.title,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                for (indicator in downward) {
+                    IndicatorIncidenceSummaryRow(indicator, summary)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun IndicatorIncidenceSummaryRow(
+    indicator: OrthogonalIndicator,
+    summary: AnalyticsSummary,
+) {
+    val incidence = summary.indicatorIncidences[indicator]
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = indicator.displayName,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f),
+        )
+        val detail = if (incidence == null) {
+            "0d"
+        } else if (incidence.moderateOrSevereDays > 0) {
+            "${incidence.daysPresent}d (${incidence.moderateOrSevereDays} mod/sev)"
+        } else {
+            "${incidence.daysPresent}d (mild)"
+        }
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = when {
+                incidence == null || incidence.moderateOrSevereDays == 0 ->
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                indicator.polarity == IndicatorPolarity.UPWARD ->
+                    MaterialTheme.colorScheme.secondary
+                else ->
+                    MaterialTheme.colorScheme.error
+            },
+        )
     }
 }

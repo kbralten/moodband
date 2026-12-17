@@ -155,7 +155,10 @@
     <string name="indicators_settings_title">Orthogonal Indicators</string>
     <string name="indicators_intro_title">Opt-In State &amp; Symptom Library</string>
     <string name="indicators_intro_body">Enable only the indicators relevant to your personal patterns. Active indicators default to 0 (None) on your daily check-in so a baseline day takes zero extra taps.</string>
-    <string name="indicators_intro_lenses">Ratings use a 0–3 severity scale across two lenses: Functional Impact (day-to-day interference) and Urgency / Subjective Distress (internal pressure even while outwardly functional).</string>
+    <string name="indicators_intro_lenses">Ratings use a 0–3 severity scale across three lenses: Presence / Intensity (Upward / Activation), Urgency / Subjective Distress (internal pressure), and Functional Impact (day-to-day interference).</string>
+    <string name="indicators_filter_all">All (%1$d)</string>
+    <string name="indicators_filter_upward">Upward (%1$d)</string>
+    <string name="indicators_filter_downward">Distress (%1$d)</string>
     <string name="indicators_scale_anchors_label">Scale anchors (0–3)</string>
     <string name="settings_indicators_title">Orthogonal Indicators</string>
     <string name="settings_indicators_none_enabled">None enabled (opt-in catalog)</string>
@@ -163,6 +166,7 @@
     <string name="log_indicators_title">State &amp; Symptom Indicators</string>
     <string name="log_indicators_hint">Defaults to 0 (None). Tap 1–3 only for indicators present today.</string>
     <string name="log_indicators_inactive_badge">Inactive</string>
+    <string name="log_indicators_active_badge">%1$d active</string>
     <string name="cd_indicator_info">About %1$s</string>
 
     <!-- Settings Screen -->

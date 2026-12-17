@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withTranslation
 import ca.bralten.moodband.domain.model.ChartDayPoint
+import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.mood.FieveDunnerScale
 import ca.bralten.moodband.ui.theme.ChartPalette
@@ -32,7 +33,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 const val DEFAULT_CHART_LEFT_PAD_DP = 36f
-const val HEATMAP_CHART_LEFT_PAD_DP = 78f
+const val HEATMAP_CHART_LEFT_PAD_DP = 82f
 
 private val shortDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d", Locale.getDefault())
 
@@ -522,7 +523,7 @@ fun DrawScope.drawIndicatorHeatmapTrack(
                 OrthogonalIndicator.MAX_SEVERITY,
             )
             drawRoundRect(
-                color = palette.heatmapColor(severity),
+                color = palette.heatmapColor(severity, indicator.polarity),
                 topLeft = Offset(x - tileWidth / 2f, rowCenterY - tileHeight / 2f),
                 size = Size(tileWidth, tileHeight),
                 cornerRadius = CornerRadius(2f * density, 2f * density),
@@ -568,9 +569,9 @@ private fun computeDateTickIndices(normalizedXs: List<Float>): List<Int> {
 }
 
 /**
- * Renders the combined Moodband chart stack (Mood Band + optional Orthogonal Indicators heatmap +
- * optional Sleep subplot + Medication track) onto an off-screen [Bitmap] using the exact same
- * [DrawScope] renderers used in the live UI.
+ * Renders the combined Moodband chart stack (optional Upward heatmap above Mood Band + Mood Band +
+ * optional Downward heatmap below Mood Band + optional Sleep subplot + Medication track) onto an
+ * off-screen [Bitmap] using the exact same [DrawScope] renderers used in the live UI.
  */
 fun renderMoodbandChartsBitmap(
     widthPx: Int,
@@ -591,70 +592,123 @@ fun renderMoodbandChartsBitmap(
     val drawScope = CanvasDrawScope()
     val density = Density(density = densityScale, fontScale = 1f)
 
+    val upwardIndicators = indicators.filter { it.polarity == IndicatorPolarity.UPWARD }
+    val downwardIndicators = indicators.filter { it.polarity == IndicatorPolarity.DOWNWARD }
     val hasIndicators = indicators.isNotEmpty()
     val hasAnyMeds = points.any { it.scheduledTotal > 0 || it.prnDoseEvents > 0 }
     val leftPadDp = if (hasIndicators) HEATMAP_CHART_LEFT_PAD_DP else DEFAULT_CHART_LEFT_PAD_DP
 
     val totalHeight = safeHeight.toFloat()
-    val heatmapHeight = if (hasIndicators) {
-        val desired = (indicators.size * 14f + if (!includeSleep) 20f else 8f) * densityScale
-        desired.coerceAtMost(totalHeight * 0.42f)
+    val moodHeight: Float
+    val upwardHeight: Float
+    val downwardHeight: Float
+    val sleepHeight: Float
+    val medHeight: Float
+
+    if (!hasIndicators) {
+        val moodFraction = when {
+            includeSleep && hasAnyMeds -> 0.58f
+            includeSleep -> 0.68f
+            hasAnyMeds -> 0.82f
+            else -> 1f
+        }
+        val sleepFraction = if (includeSleep) if (hasAnyMeds) 0.28f else 0.32f else 0f
+        val medFraction = if (hasAnyMeds) 1f - moodFraction - sleepFraction else 0f
+        moodHeight = totalHeight * moodFraction
+        upwardHeight = 0f
+        downwardHeight = 0f
+        sleepHeight = totalHeight * sleepFraction
+        medHeight = totalHeight * medFraction
     } else {
-        0f
-    }
-    val remainingHeight = (totalHeight - heatmapHeight).coerceAtLeast(1f)
+        val desiredUpward = if (upwardIndicators.isNotEmpty()) {
+            (upwardIndicators.size * 14f + 8f) * densityScale
+        } else {
+            0f
+        }
+        val desiredDownward = if (downwardIndicators.isNotEmpty()) {
+            (downwardIndicators.size * 14f + if (!includeSleep) 20f else 8f) * densityScale
+        } else {
+            0f
+        }
+        val maxHeatmapBudget = totalHeight * 0.48f
+        val totalDesiredHeatmap = desiredUpward + desiredDownward
+        if (totalDesiredHeatmap > maxHeatmapBudget && totalDesiredHeatmap > 0f) {
+            val scale = maxHeatmapBudget / totalDesiredHeatmap
+            upwardHeight = desiredUpward * scale
+            downwardHeight = desiredDownward * scale
+        } else {
+            upwardHeight = desiredUpward
+            downwardHeight = desiredDownward
+        }
 
-    val moodFraction = when {
-        includeSleep && hasAnyMeds -> 0.58f
-        includeSleep -> 0.68f
-        hasAnyMeds -> 0.82f
-        else -> 1f
-    }
-    val sleepFraction = if (includeSleep) if (hasAnyMeds) 0.28f else 0.32f else 0f
-    val medFraction = if (hasAnyMeds) 1f - moodFraction - sleepFraction else 0f
-
-    val moodHeight = remainingHeight * moodFraction
-    val sleepHeight = remainingHeight * sleepFraction
-    val medHeight = remainingHeight * medFraction
-
-    val showDatesOnMood = !includeSleep && !hasIndicators
-    val showDatesOnHeatmap = !includeSleep && hasIndicators
-
-    drawScope.draw(
-        density = density,
-        layoutDirection = LayoutDirection.Ltr,
-        canvas = composeCanvas,
-        size = Size(safeWidth.toFloat(), moodHeight),
-    ) {
-        drawMoodBandChart(
-            points = points,
-            palette = palette,
-            selectedIndex = null,
-            showDateLabels = showDatesOnMood,
-            leftPadDp = leftPadDp,
-        )
+        medHeight = if (hasAnyMeds) (30f * densityScale).coerceAtMost(totalHeight * 0.14f) else 0f
+        val remaining = (totalHeight - upwardHeight - downwardHeight - medHeight).coerceAtLeast(1f)
+        if (includeSleep) {
+            moodHeight = remaining * 0.68f
+            sleepHeight = remaining * 0.32f
+        } else {
+            moodHeight = remaining
+            sleepHeight = 0f
+        }
     }
 
-    var currentTop = moodHeight
-    if (hasIndicators && heatmapHeight > 1f) {
+    var currentTop = 0f
+    if (upwardIndicators.isNotEmpty() && upwardHeight > 1f) {
+        drawScope.draw(
+            density = density,
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = composeCanvas,
+            size = Size(safeWidth.toFloat(), upwardHeight),
+        ) {
+            drawIndicatorHeatmapTrack(
+                points = points,
+                indicators = upwardIndicators,
+                palette = palette,
+                selectedIndex = null,
+                showDateLabels = false,
+                leftPadDp = leftPadDp,
+            )
+        }
+        currentTop += upwardHeight
+    }
+
+    androidCanvas.withTranslation(y = currentTop) {
+        drawScope.draw(
+            density = density,
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = composeCanvas,
+            size = Size(safeWidth.toFloat(), moodHeight),
+        ) {
+            drawMoodBandChart(
+                points = points,
+                palette = palette,
+                selectedIndex = null,
+                showDateLabels = !includeSleep && downwardIndicators.isEmpty(),
+                leftPadDp = leftPadDp,
+            )
+        }
+    }
+    currentTop += moodHeight
+
+    if (downwardIndicators.isNotEmpty() && downwardHeight > 1f) {
         androidCanvas.withTranslation(y = currentTop) {
             drawScope.draw(
                 density = density,
                 layoutDirection = LayoutDirection.Ltr,
                 canvas = composeCanvas,
-                size = Size(safeWidth.toFloat(), heatmapHeight),
+                size = Size(safeWidth.toFloat(), downwardHeight),
             ) {
                 drawIndicatorHeatmapTrack(
                     points = points,
-                    indicators = indicators,
+                    indicators = downwardIndicators,
                     palette = palette,
                     selectedIndex = null,
-                    showDateLabels = showDatesOnHeatmap,
+                    showDateLabels = !includeSleep,
                     leftPadDp = leftPadDp,
                 )
             }
         }
-        currentTop += heatmapHeight
+        currentTop += downwardHeight
     }
 
     if (includeSleep && sleepHeight > 1f) {

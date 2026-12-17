@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +26,8 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +55,7 @@ import ca.bralten.moodband.R
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.domain.model.IndicatorCategory
 import ca.bralten.moodband.domain.model.IndicatorLens
+import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -83,7 +88,9 @@ class OrthogonalIndicatorsSettingsViewModel(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class PolarityFilter { ALL, UPWARD, DOWNWARD }
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun OrthogonalIndicatorsSettingsScreen(
     viewModel: OrthogonalIndicatorsSettingsViewModel,
@@ -91,6 +98,14 @@ fun OrthogonalIndicatorsSettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val enabledIndicators by viewModel.enabledIndicators.collectAsStateWithLifecycle()
+    var polarityFilterName by rememberSaveable { mutableStateOf(PolarityFilter.ALL.name) }
+    val polarityFilter = runCatching { PolarityFilter.valueOf(polarityFilterName) }.getOrDefault(PolarityFilter.ALL)
+
+    val displayedPolarities = when (polarityFilter) {
+        PolarityFilter.ALL -> IndicatorPolarity.entries
+        PolarityFilter.UPWARD -> listOf(IndicatorPolarity.UPWARD)
+        PolarityFilter.DOWNWARD -> listOf(IndicatorPolarity.DOWNWARD)
+    }
 
     Scaffold(
         modifier = modifier,
@@ -156,32 +171,89 @@ fun OrthogonalIndicatorsSettingsScreen(
                 }
             }
 
-            for (category in IndicatorCategory.entries) {
-                item(key = "header_${category.name}") {
-                    Column(modifier = Modifier.padding(top = 6.dp)) {
+            item(key = "polarity_filter") {
+                val upwardTotal = OrthogonalIndicator.byPolarity(IndicatorPolarity.UPWARD).size
+                val downwardTotal = OrthogonalIndicator.byPolarity(IndicatorPolarity.DOWNWARD).size
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    FilterChip(
+                        selected = polarityFilter == PolarityFilter.ALL,
+                        onClick = { polarityFilterName = PolarityFilter.ALL.name },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.indicators_filter_all,
+                                    OrthogonalIndicator.entries.size,
+                                ),
+                            )
+                        },
+                    )
+                    FilterChip(
+                        selected = polarityFilter == PolarityFilter.UPWARD,
+                        onClick = { polarityFilterName = PolarityFilter.UPWARD.name },
+                        label = { Text(stringResource(R.string.indicators_filter_upward, upwardTotal)) },
+                    )
+                    FilterChip(
+                        selected = polarityFilter == PolarityFilter.DOWNWARD,
+                        onClick = { polarityFilterName = PolarityFilter.DOWNWARD.name },
+                        label = { Text(stringResource(R.string.indicators_filter_downward, downwardTotal)) },
+                    )
+                }
+            }
+
+            for (polarity in displayedPolarities) {
+                item(key = "polarity_${polarity.name}") {
+                    Column(modifier = Modifier.padding(top = 8.dp)) {
                         Text(
-                            text = category.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            text = polarity.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (polarity == IndicatorPolarity.UPWARD) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = category.subtitle,
+                            text = polarity.subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        HorizontalDivider()
                     }
                 }
 
-                val categoryIndicators = OrthogonalIndicator.byCategory(category)
-                items(categoryIndicators, key = { it.name }) { indicator ->
-                    IndicatorCatalogItemCard(
-                        indicator = indicator,
-                        enabled = indicator in enabledIndicators,
-                        onToggle = { enabled ->
-                            viewModel.setIndicatorEnabled(indicator, enabled)
-                        },
-                    )
+                for (category in IndicatorCategory.byPolarity(polarity)) {
+                    item(key = "header_${category.name}") {
+                        Column(modifier = Modifier.padding(top = 4.dp)) {
+                            Text(
+                                text = category.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = category.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    val categoryIndicators = OrthogonalIndicator.byCategory(category)
+                    items(categoryIndicators, key = { it.name }) { indicator ->
+                        IndicatorCatalogItemCard(
+                            indicator = indicator,
+                            enabled = indicator in enabledIndicators,
+                            onToggle = { enabled ->
+                                viewModel.setIndicatorEnabled(indicator, enabled)
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -216,22 +288,22 @@ private fun IndicatorCatalogItemCard(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
+                    val (badgeBg, badgeFg) = when (indicator.lens) {
+                        IndicatorLens.PRESENCE_INTENSITY ->
+                            MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                        IndicatorLens.SUBJECTIVE_DISTRESS ->
+                            MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+                        IndicatorLens.FUNCTIONAL_IMPACT ->
+                            MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                    }
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (indicator.lens == IndicatorLens.SUBJECTIVE_DISTRESS) {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        },
+                        color = badgeBg,
                     ) {
                         Text(
                             text = indicator.lens.shortLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (indicator.lens == IndicatorLens.SUBJECTIVE_DISTRESS) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            },
+                            color = badgeFg,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }

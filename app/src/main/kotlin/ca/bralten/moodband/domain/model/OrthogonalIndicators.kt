@@ -1,11 +1,39 @@
 package ca.bralten.moodband.domain.model
 
+enum class IndicatorPolarity(
+    val title: String,
+    val shortLabel: String,
+    val subtitle: String,
+) {
+    UPWARD(
+        title = "Upward / Activation",
+        shortLabel = "Upward",
+        subtitle = "Additive, expansive, and high-activation markers to spot hypomanic/manic drift or mixed states.",
+    ),
+    DOWNWARD(
+        title = "Downward / Distress",
+        shortLabel = "Distress",
+        subtitle = "Acute internal distress, cognitive friction, and inhibitory/somatic load.",
+    ),
+}
+
 enum class IndicatorLens(
     val title: String,
     val shortLabel: String,
     val question: String,
     val genericAnchors: List<String>,
 ) {
+    PRESENCE_INTENSITY(
+        title = "Presence / Intensity",
+        shortLabel = "Presence / Intensity",
+        question = "How noticeably did this show up today?",
+        genericAnchors = listOf(
+            "Baseline / Not present",
+            "Subtle / Mild (noticeable to self, easy to steer or pause)",
+            "Moderate (clear pattern, affecting choices or interactions)",
+            "Pronounced / Intense (hard to brake or override)",
+        ),
+    ),
     FUNCTIONAL_IMPACT(
         title = "Functional Impact",
         shortLabel = "Functional",
@@ -33,19 +61,49 @@ enum class IndicatorLens(
 enum class IndicatorCategory(
     val title: String,
     val subtitle: String,
+    val polarity: IndicatorPolarity,
 ) {
+    COGNITIVE_ACCELERATION_FOCUS(
+        title = "Cognitive Acceleration & Focus",
+        subtitle = "Presence / Intensity Lens — Captures how fast and wide the mental engine is running.",
+        polarity = IndicatorPolarity.UPWARD,
+    ),
+    EXPRESSIVE_SOCIAL_ACTIVATION(
+        title = "Expressive & Social Activation",
+        subtitle = "Presence / Intensity Lens — Captures outward velocity in speech, humor, and social drive.",
+        polarity = IndicatorPolarity.UPWARD,
+    ),
+    BEHAVIORAL_IMPULSE_REWARD(
+        title = "Behavioral Impulse & Reward Drive",
+        subtitle = "Presence / Intensity Lens — Captures lowered braking and heightened appetite for novelty or reward.",
+        polarity = IndicatorPolarity.UPWARD,
+    ),
+    PHYSIOLOGICAL_SELF_PERCEPTION(
+        title = "Physiological & Self-Perception Shifts",
+        subtitle = "Presence / Intensity Lens — Captures the feeling of reduced friction or inflated buffer.",
+        polarity = IndicatorPolarity.UPWARD,
+    ),
     ACUTE_DISTRESS_SAFETY(
         title = "Acute Distress, Entrapment & Safety",
         subtitle = "Urgency Lens — Captures high-distress internal states that Fieve-Dunner's functional anchors miss.",
+        polarity = IndicatorPolarity.DOWNWARD,
     ),
     HIGH_AROUSAL_COGNITIVE_FRICTION(
         title = "High-Arousal & Cognitive Friction",
         subtitle = "Mixed Lens — Captures nervous system activation and mental stickiness.",
+        polarity = IndicatorPolarity.DOWNWARD,
     ),
     COGNITIVE_SOMATIC_BASELINE(
         title = "Cognitive & Somatic Baseline",
         subtitle = "Functional Impact Lens — Separates physical and executive bottlenecks from mood.",
+        polarity = IndicatorPolarity.DOWNWARD,
     ),
+    ;
+
+    companion object {
+        fun byPolarity(polarity: IndicatorPolarity): List<IndicatorCategory> =
+            entries.filter { it.polarity == polarity }
+    }
 }
 
 enum class OrthogonalIndicator(
@@ -56,6 +114,152 @@ enum class OrthogonalIndicator(
     val definition: String,
     val scaleAnchors: List<String>,
 ) {
+    // Upward / Activation Indicators
+    HYPERFOCUS_TUNNEL_VISION(
+        displayName = "Hyperfocus / Tunnel Vision",
+        shortLabel = "Hyperfocus",
+        category = IndicatorCategory.COGNITIVE_ACCELERATION_FOCUS,
+        lens = IndicatorLens.PRESENCE_INTENSITY,
+        definition = "Deep, absorbing fixation on a single project, hobby, rabbit hole, or problem—often at the expense of time awareness, meals, breaks, or sleep.",
+        scaleAnchors = listOf(
+            "Normal focus",
+            "Absorbed, easily redirected",
+            "Lost track of time / skipped breaks",
+            "Locked in / couldn't pull away",
+        ),
+    ),
+    RACING_CROWDED_THOUGHTS(
+        displayName = "Racing / Crowded Thoughts",
+        shortLabel = "Racing Thoughts",
+        category = IndicatorCategory.COGNITIVE_ACCELERATION_FOCUS,
+        lens = IndicatorLens.PRESENCE_INTENSITY,
+        definition = "Rapidly jumping between ideas, connections, or plans faster than you can capture or finish them (distinct from anxious Spiraling / Rumination).",
+        scaleAnchors = listOf(
+            "Normal pace",
+            "Brisk ideas",
+            "Jumping between topics rapidly",
+            "Flooded / thoughts colliding",
+        ),
+    ),
+    EXPANSIVE_IDEATION(
+        displayName = "Expansive Ideation / Ambition",
+        shortLabel = "Expansive",
+        category = IndicatorCategory.COGNITIVE_ACCELERATION_FOCUS,
+        lens = IndicatorLens.PRESENCE_INTENSITY,
+        definition = "A surge of big plans, new projects, creative breakthroughs, or sudden certainty that everything will click into place.",
+        scaleAnchors = listOf(
+            "Baseline",
+            "Extra creative spark",
+            "Starting multiple ambitious plans",
+            "Grandiose / unrealistic scope",
+        ),
+    ),
+    PRESSURED_SPEECH(
+        displayName = "Talking Fast / Pressured Speech",
+        shortLabel = "Fast Speech",
+        category = IndicatorCategory.EXPRESSIVE_SOCIAL_ACTIVATION,
+        lens = IndicatorLens.PRESENCE_INTENSITY,
+        definition = "Speaking noticeably faster, louder, or longer than usual; feeling an internal push to keep talking or interrupting others.",
+        scaleAnchors = listOf(
+            "Normal cadence",
+            "Chatty / slightly fast",
+            "Hard to pause / rambling",
+            "Pressured / unstoppable",
+        ),
+    ),
+    PLAYFULNESS_DISINHIBITION(
+        displayName = "Playfulness / Silliness / Disinhibition",
+        shortLabel = "Playfulness",
+        category = IndicatorCategory.EXPRESSIVE_SOCIAL_ACTIVATION,
+        lens = IndicatorLens.PRESENCE_INTENSITY,
+        definition = "Heightened wit, joking, teasing, punning, or uncharacteristic social boldness and irreverence.",
+        scaleAnchors = listOf(
+            "Normal humor",
+            "Lighthearted / extra playful",
+            "Unusually silly / unfiltered jokes",
+            "Over-the-top / socially jarring",
+        ),
+    ),
+    SOCIAL_DRIVE(
+        displayName = "Social Drive / Outgoingness",
+        shortLabel = "Social Drive",
+        category = IndicatorCategory.EXPRESSIVE_SOCIAL_ACTIVATION,
+        lens = IndicatorLens.PRESENCE_INTENSITY,
+        definition = "Strong pull to reach out, host, debate, text people constantly, or seek stimulation from others (the inverse of social withdrawal).",
+        scaleAnchors = listOf(
+            "Baseline",
+            "More talkative/engaged",
+            "Seeking constant contact",
+            "Intrusive / ignoring social cues",
+        ),
+    ),
+    IMPULSIVITY(
+        displayName = "Impulsivity / Lowered Brakes",
+        shortLabel = "Impulsivity",
+        category = IndicatorCategory.BEHAVIORAL_IMPULSE_REWARD,
+        lens = IndicatorLens.PRESENCE_INTENSITY,
+        definition = "Acting on urges before weighing consequences—sudden decisions, blunt remarks, taking shortcuts, or saying \"yes\" too fast.",
+        scaleAnchors = listOf(
+            "Normal restraint",
+            "Slightly hasty",
+            "Noticeable impulse choices",
+            "Reckless / acting without thinking",
+        ),
+    ),
+    SPENDING_ACQUISITION_URGES(
+        displayName = "Spending / Acquisition Urges",
+        shortLabel = "Spending",
+        category = IndicatorCategory.BEHAVIORAL_IMPULSE_REWARD,
+        lens = IndicatorLens.PRESENCE_INTENSITY,
+        definition = "Strong pull to buy things, browse carts, start subscriptions, gamble, or make financial commitments driven by excitement or urgency.",
+        scaleAnchors = listOf(
+            "None",
+            "Browsing / mild temptation",
+            "Unplanned discretionary spending",
+            "Significant or risky spending",
+        ),
+    ),
+    HEIGHTENED_LIBIDO_SENSORY(
+        displayName = "Heightened Libido / Sensory Appetite",
+        shortLabel = "Libido/Sensory",
+        category = IndicatorCategory.BEHAVIORAL_IMPULSE_REWARD,
+        lens = IndicatorLens.PRESENCE_INTENSITY,
+        definition = "Noticeably increased sexual drive, flirtatiousness, or craving for intense music, food, novelty, or physical stimulation.",
+        scaleAnchors = listOf(
+            "Baseline",
+            "Mild increase",
+            "Distracting / persistent urge",
+            "Intense / driving behavior",
+        ),
+    ),
+    DECREASED_NEED_FOR_SLEEP(
+        displayName = "Decreased Need for Sleep (Feeling Wired)",
+        shortLabel = "Low Sleep Need",
+        category = IndicatorCategory.PHYSIOLOGICAL_SELF_PERCEPTION,
+        lens = IndicatorLens.PRESENCE_INTENSITY,
+        definition = "Waking up feeling unusually alert, rested, or ready to go on noticeably less sleep than usual—distinct from feeling exhausted after insomnia.",
+        scaleAnchors = listOf(
+            "Normal",
+            "Alert on slightly less sleep",
+            "Wired / wide awake on short sleep",
+            "Zero perceived need for sleep",
+        ),
+    ),
+    ELEVATED_CONFIDENCE(
+        displayName = "Elevated Confidence / Reduced Doubt",
+        shortLabel = "Confidence",
+        category = IndicatorCategory.PHYSIOLOGICAL_SELF_PERCEPTION,
+        lens = IndicatorLens.PRESENCE_INTENSITY,
+        definition = "Feeling unusually sharp, invincible, charming, or unbothered by risks and criticism (the inverse of Negative Self-Thoughts).",
+        scaleAnchors = listOf(
+            "Normal self-view",
+            "Extra self-assured",
+            "Overconfident / dismissing caution",
+            "Inflated / grandiose certainty",
+        ),
+    ),
+
+    // Downward / Distress Indicators
     TRAPPED_PANICKED(
         displayName = "Trapped / Panicked / Urge to Act",
         shortLabel = "Trapped/Urge",
@@ -201,6 +405,9 @@ enum class OrthogonalIndicator(
     ),
     ;
 
+    val polarity: IndicatorPolarity
+        get() = category.polarity
+
     fun anchorFor(severity: Int): String =
         scaleAnchors[severity.coerceIn(MIN_SEVERITY, MAX_SEVERITY)]
 
@@ -214,18 +421,38 @@ enum class OrthogonalIndicator(
         fun byCategory(category: IndicatorCategory): List<OrthogonalIndicator> =
             entries.filter { it.category == category }
 
+        fun byPolarity(polarity: IndicatorPolarity): List<OrthogonalIndicator> =
+            entries.filter { it.polarity == polarity }
+
         fun ordered(indicators: Collection<OrthogonalIndicator>): List<OrthogonalIndicator> {
             val set = indicators.toSet()
             return entries.filter { it in set }
         }
 
-        fun formatDaySummary(scores: Map<OrthogonalIndicator, Int>): String {
+        fun formatDaySummary(
+            scores: Map<OrthogonalIndicator, Int>,
+            polarity: IndicatorPolarity? = null,
+        ): String {
             return entries
                 .mapNotNull { indicator ->
+                    if (polarity != null && indicator.polarity != polarity) return@mapNotNull null
                     val severity = scores[indicator] ?: 0
                     if (severity >= 1) "${indicator.shortLabel}: ${severity.coerceIn(1, MAX_SEVERITY)}" else null
                 }
                 .joinToString(", ")
+        }
+
+        fun isMixedStateDay(
+            scores: Map<OrthogonalIndicator, Int>,
+            minSeverity: Int = 2,
+        ): Boolean {
+            val hasUpward = scores.any { (ind, sev) ->
+                ind.polarity == IndicatorPolarity.UPWARD && sev >= minSeverity
+            }
+            val hasDownward = scores.any { (ind, sev) ->
+                ind.polarity == IndicatorPolarity.DOWNWARD && sev >= minSeverity
+            }
+            return hasUpward && hasDownward
         }
     }
 }

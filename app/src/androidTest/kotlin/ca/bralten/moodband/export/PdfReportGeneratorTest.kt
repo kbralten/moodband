@@ -52,6 +52,8 @@ class PdfReportGeneratorTest {
                     ),
                 ),
                 indicatorScores = buildMap {
+                    if (offset % 2 == 0) put(OrthogonalIndicator.RACING_CROWDED_THOUGHTS, 2)
+                    if (offset % 4 == 0) put(OrthogonalIndicator.IMPULSIVITY, 2)
                     if (offset % 2 == 0) put(OrthogonalIndicator.TRAPPED_PANICKED, 2)
                     if (offset % 3 == 0) put(OrthogonalIndicator.SPIRALING_RUMINATION, 2)
                     if (offset % 5 == 0) put(OrthogonalIndicator.PHYSICAL_FATIGUE, 1)
@@ -64,6 +66,8 @@ class PdfReportGeneratorTest {
             entries = entries,
             includeSleep = true,
             activeIndicators = listOf(
+                OrthogonalIndicator.RACING_CROWDED_THOUGHTS,
+                OrthogonalIndicator.IMPULSIVITY,
                 OrthogonalIndicator.TRAPPED_PANICKED,
                 OrthogonalIndicator.SPIRALING_RUMINATION,
                 OrthogonalIndicator.PHYSICAL_FATIGUE,

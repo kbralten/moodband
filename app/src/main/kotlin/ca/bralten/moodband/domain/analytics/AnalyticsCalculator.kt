@@ -5,6 +5,7 @@ import ca.bralten.moodband.domain.model.ChartDayPoint
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.IndicatorIncidence
+import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 
 object AnalyticsCalculator {
@@ -70,6 +71,19 @@ object AnalyticsCalculator {
     val daysWithAnyIndicator = entries.count { entry ->
       entry.indicatorScores.values.any { it in 1..OrthogonalIndicator.MAX_SEVERITY }
     }
+    val daysWithUpwardIndicator = entries.count { entry ->
+      entry.indicatorScores.any { (ind, sev) ->
+        ind.polarity == IndicatorPolarity.UPWARD && sev in 1..OrthogonalIndicator.MAX_SEVERITY
+      }
+    }
+    val daysWithDownwardIndicator = entries.count { entry ->
+      entry.indicatorScores.any { (ind, sev) ->
+        ind.polarity == IndicatorPolarity.DOWNWARD && sev in 1..OrthogonalIndicator.MAX_SEVERITY
+      }
+    }
+    val mixedStateIndicatorDays = entries.count { entry ->
+      OrthogonalIndicator.isMixedStateDay(entry.indicatorScores)
+    }
     val indicatorIncidences = LinkedHashMap<OrthogonalIndicator, IndicatorIncidence>()
     for (indicator in OrthogonalIndicator.entries) {
       val presentScores = entries.mapNotNull { entry ->
@@ -105,6 +119,9 @@ object AnalyticsCalculator {
       prnTotalEvents = prnTotalEvents,
       prnDaysCount = prnDaysCount,
       daysWithAnyIndicator = daysWithAnyIndicator,
+      daysWithUpwardIndicator = daysWithUpwardIndicator,
+      daysWithDownwardIndicator = daysWithDownwardIndicator,
+      mixedStateIndicatorDays = mixedStateIndicatorDays,
       indicatorIncidences = indicatorIncidences,
     )
   }

@@ -177,6 +177,7 @@ class MoodbandDatabaseTest {
                 sleepSource = SleepSource.NONE,
                 sleepNote = "",
                 indicatorScores = mapOf(
+                    OrthogonalIndicator.RACING_CROWDED_THOUGHTS to 2,
                     OrthogonalIndicator.TRAPPED_PANICKED to 2,
                     OrthogonalIndicator.SPIRALING_RUMINATION to 3,
                     OrthogonalIndicator.ANXIETY to 0,
@@ -187,6 +188,7 @@ class MoodbandDatabaseTest {
         val loaded = logRepo.getLogForDate(logDate)!!
         assertEquals(
             mapOf(
+                OrthogonalIndicator.RACING_CROWDED_THOUGHTS to 2,
                 OrthogonalIndicator.TRAPPED_PANICKED to 2,
                 OrthogonalIndicator.SPIRALING_RUMINATION to 3,
             ),
@@ -197,6 +199,7 @@ class MoodbandDatabaseTest {
         logRepo.saveDailyLog(
             loaded.copy(
                 indicatorScores = mapOf(
+                    OrthogonalIndicator.RACING_CROWDED_THOUGHTS to 0,
                     OrthogonalIndicator.TRAPPED_PANICKED to 0,
                     OrthogonalIndicator.SPIRALING_RUMINATION to 1,
                 ),
