@@ -42,6 +42,11 @@ sealed interface PdfExportRange {
   data object AllTime : PdfExportRange
 }
 
+enum class ExportFormat {
+  PDF,
+  CSV,
+}
+
 data class MedicationMaster(
   val id: Long = 0L,
   val name: String,

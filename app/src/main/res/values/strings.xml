@@ -153,7 +153,7 @@
     <string name="insights_stat_avg_sleep">Average Sleep Duration</string>
     <string name="insights_stat_sleep_stages_note">%1$d night(s) with Health Connect stages</string>
     <string name="insights_stat_indicators_title">Orthogonal Indicators</string>
-    <string name="insights_export_pdf_cta">Export Clinician PDF Report</string>
+    <string name="insights_export_pdf_cta">Export Report (PDF / CSV)</string>
 
     <!-- Orthogonal Indicators -->
     <string name="indicators_settings_title">Orthogonal Indicators</string>
@@ -196,15 +196,20 @@
     <string name="settings_notif_denied">Notification permission is required for reminders.</string>
     <string name="settings_meds_master_title">Medications Master List</string>
     <string name="settings_meds_active_count">%1$d active configured</string>
-    <string name="settings_export_title">Export Clinical PDF Report</string>
-    <string name="settings_export_subtitle">Monthly, Yearly, or All-Time reports with charts</string>
+    <string name="settings_export_title">Export Data &amp; Reports</string>
+    <string name="settings_export_subtitle">Monthly, Yearly, or All-Time PDF reports &amp; CSV data</string>
     <string name="settings_dynamic_color_title">Material You Dynamic Color</string>
     <string name="settings_dynamic_color_desc">Adapt theme colors to your wallpaper</string>
     <string name="settings_privacy_title">Privacy &amp; Android Auto Backup</string>
     <string name="settings_privacy_desc">100% local SQLite storage with zero cloud accounts. Configured for Android Auto Backup &amp; device transfer.</string>
 
-    <!-- PDF Export Screen -->
-    <string name="export_title">Export PDF Report</string>
+    <!-- Export Screen -->
+    <string name="export_title">Export Data &amp; Reports</string>
+    <string name="export_format_title">Export Format</string>
+    <string name="export_format_pdf">Clinician PDF Report</string>
+    <string name="export_format_pdf_desc">Summary statistics, trend charts, and chronological log table</string>
+    <string name="export_format_csv">CSV Data Export</string>
+    <string name="export_format_csv_desc">Spreadsheet-ready rows of daily scores, sleep, medications, indicators, and notes</string>
     <string name="export_range_title">Report Time Range</string>
     <string name="export_monthly">Monthly</string>
     <string name="export_yearly">Yearly</string>
@@ -212,6 +217,9 @@
     <string name="export_preview_title">Report Preview</string>
     <string name="export_preview_count">%1$d logged day(s) included</string>
     <string name="export_preview_desc">Includes Summary Statistics, Mood Band &amp; Trend charts, active Orthogonal Indicators, and a chronological table of scores, transients, snapshotted medications, and notes.</string>
+    <string name="export_preview_desc_csv">Includes one row per logged day in UTF-8 CSV format with mood scores, transients, sleep &amp; stages, medication adherence &amp; snapshots, active Orthogonal Indicators, and notes.</string>
     <string name="export_generating">Generating PDF…</string>
     <string name="export_generate_share">Generate &amp; Share PDF</string>
+    <string name="export_generating_csv">Generating CSV…</string>
+    <string name="export_generate_share_csv">Generate &amp; Share CSV</string>
 </resources>

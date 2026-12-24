@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -244,7 +244,7 @@ fun InsightsScreen(
                 onClick = onOpenExport,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Icon(Icons.Outlined.PictureAsPdf, contentDescription = null)
+                Icon(Icons.Outlined.FileDownload, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(stringResource(R.string.insights_export_pdf_cta))
             }

@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -54,9 +56,11 @@ import ca.bralten.moodband.R
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
 import ca.bralten.moodband.domain.model.DailyLog
+import ca.bralten.moodband.domain.model.ExportFormat
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PdfExportRange
 import ca.bralten.moodband.domain.model.SleepTrackingMode
+import ca.bralten.moodband.export.CsvReportGenerator
 import ca.bralten.moodband.export.PdfReportGenerator
 import java.time.Clock
 import java.time.YearMonth
@@ -79,6 +83,7 @@ class PdfExportViewModel(
     moodLogRepository: MoodLogRepository,
     preferencesRepository: UserPreferencesRepository,
     private val pdfReportGenerator: PdfReportGenerator,
+    private val csvReportGenerator: CsvReportGenerator,
     private val clock: Clock = Clock.systemDefaultZone(),
 ) : ViewModel() {
     val uiState: StateFlow<PdfExportUiState> = combine(
@@ -104,15 +109,29 @@ class PdfExportViewModel(
         activeIndicators: List<OrthogonalIndicator>,
     ) = pdfReportGenerator.generateReport(range, filteredLogs, includeSleep, activeIndicators)
 
+    suspend fun exportCsv(
+        range: PdfExportRange,
+        filteredLogs: List<DailyLog>,
+        includeSleep: Boolean,
+        activeIndicators: List<OrthogonalIndicator>,
+    ) = csvReportGenerator.generateCsv(range, filteredLogs, includeSleep, activeIndicators)
+
     class Factory(
         private val moodLogRepository: MoodLogRepository,
         private val preferencesRepository: UserPreferencesRepository,
         private val pdfReportGenerator: PdfReportGenerator,
+        private val csvReportGenerator: CsvReportGenerator,
         private val clock: Clock,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return PdfExportViewModel(moodLogRepository, preferencesRepository, pdfReportGenerator, clock) as T
+            return PdfExportViewModel(
+                moodLogRepository,
+                preferencesRepository,
+                pdfReportGenerator,
+                csvReportGenerator,
+                clock,
+            ) as T
         }
     }
 }
@@ -131,11 +150,13 @@ fun PdfExportScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val exportMonthFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
 
+    var exportFormatName by rememberSaveable { mutableStateOf(ExportFormat.PDF.name) }
     var exportKindName by rememberSaveable { mutableStateOf(ExportKind.MONTHLY.name) }
     var selectedMonthStr by rememberSaveable { mutableStateOf(state.initialMonth.toString()) }
     var selectedYear by rememberSaveable { mutableIntStateOf(state.initialMonth.year) }
     var isGenerating by remember { mutableStateOf(false) }
 
+    val exportFormat = runCatching { ExportFormat.valueOf(exportFormatName) }.getOrDefault(ExportFormat.PDF)
     val exportKind = runCatching { ExportKind.valueOf(exportKindName) }.getOrDefault(ExportKind.MONTHLY)
     val selectedMonth = YearMonth.parse(selectedMonthStr)
 
@@ -169,131 +190,196 @@ fun PdfExportScreen(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     ) { innerPadding ->
         Column(
-            verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(16.dp),
+                .padding(innerPadding),
         ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(stringResource(R.string.export_range_title), style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(8.dp))
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+            ) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(stringResource(R.string.export_format_title), style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.height(8.dp))
 
-                    Column(modifier = Modifier.selectableGroup()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .selectable(
-                                    selected = exportKind == ExportKind.MONTHLY,
-                                    onClick = { exportKindName = ExportKind.MONTHLY.name },
-                                    role = Role.RadioButton,
-                                )
-                                .padding(vertical = 8.dp),
-                        ) {
-                            RadioButton(selected = exportKind == ExportKind.MONTHLY, onClick = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.export_monthly), modifier = Modifier.weight(1f))
-                        }
-                        if (exportKind == ExportKind.MONTHLY) {
+                        Column(modifier = Modifier.selectableGroup()) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                IconButton(onClick = { selectedMonthStr = selectedMonth.minusMonths(1).toString() }) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                        contentDescription = stringResource(R.string.cd_previous_month),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .selectable(
+                                        selected = exportFormat == ExportFormat.PDF,
+                                        onClick = { exportFormatName = ExportFormat.PDF.name },
+                                        role = Role.RadioButton,
                                     )
-                                }
-                                Text(
-                                    text = selectedMonth.format(exportMonthFormatter),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                IconButton(onClick = { selectedMonthStr = selectedMonth.plusMonths(1).toString() }) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = stringResource(R.string.cd_next_month),
+                                    .padding(vertical = 8.dp),
+                            ) {
+                                RadioButton(selected = exportFormat == ExportFormat.PDF, onClick = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.export_format_pdf), style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        text = stringResource(R.string.export_format_pdf_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
-                        }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .selectable(
-                                    selected = exportKind == ExportKind.YEARLY,
-                                    onClick = { exportKindName = ExportKind.YEARLY.name },
-                                    role = Role.RadioButton,
-                                )
-                                .padding(vertical = 8.dp),
-                        ) {
-                            RadioButton(selected = exportKind == ExportKind.YEARLY, onClick = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.export_yearly), modifier = Modifier.weight(1f))
-                        }
-                        if (exportKind == ExportKind.YEARLY) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .selectable(
+                                        selected = exportFormat == ExportFormat.CSV,
+                                        onClick = { exportFormatName = ExportFormat.CSV.name },
+                                        role = Role.RadioButton,
+                                    )
+                                    .padding(vertical = 8.dp),
                             ) {
-                                IconButton(onClick = { selectedYear -= 1 }) {
-                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous year")
-                                }
-                                Text(
-                                    text = selectedYear.toString(),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                IconButton(onClick = { selectedYear += 1 }) {
-                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next year")
+                                RadioButton(selected = exportFormat == ExportFormat.CSV, onClick = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.export_format_csv), style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        text = stringResource(R.string.export_format_csv_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .selectable(
-                                    selected = exportKind == ExportKind.ALL_TIME,
-                                    onClick = { exportKindName = ExportKind.ALL_TIME.name },
-                                    role = Role.RadioButton,
-                                )
-                                .padding(vertical = 8.dp),
-                        ) {
-                            RadioButton(selected = exportKind == ExportKind.ALL_TIME, onClick = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.export_all_time), modifier = Modifier.weight(1f))
                         }
                     }
                 }
-            }
 
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(R.string.export_preview_title), style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = stringResource(R.string.export_preview_count, filteredLogs.size),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = stringResource(R.string.export_preview_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(stringResource(R.string.export_range_title), style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Column(modifier = Modifier.selectableGroup()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .selectable(
+                                        selected = exportKind == ExportKind.MONTHLY,
+                                        onClick = { exportKindName = ExportKind.MONTHLY.name },
+                                        role = Role.RadioButton,
+                                    )
+                                    .padding(vertical = 8.dp),
+                            ) {
+                                RadioButton(selected = exportKind == ExportKind.MONTHLY, onClick = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.export_monthly), modifier = Modifier.weight(1f))
+                            }
+                            if (exportKind == ExportKind.MONTHLY) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    IconButton(onClick = { selectedMonthStr = selectedMonth.minusMonths(1).toString() }) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                            contentDescription = stringResource(R.string.cd_previous_month),
+                                        )
+                                    }
+                                    Text(
+                                        text = selectedMonth.format(exportMonthFormatter),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    IconButton(onClick = { selectedMonthStr = selectedMonth.plusMonths(1).toString() }) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = stringResource(R.string.cd_next_month),
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .selectable(
+                                        selected = exportKind == ExportKind.YEARLY,
+                                        onClick = { exportKindName = ExportKind.YEARLY.name },
+                                        role = Role.RadioButton,
+                                    )
+                                    .padding(vertical = 8.dp),
+                            ) {
+                                RadioButton(selected = exportKind == ExportKind.YEARLY, onClick = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.export_yearly), modifier = Modifier.weight(1f))
+                            }
+                            if (exportKind == ExportKind.YEARLY) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    IconButton(onClick = { selectedYear -= 1 }) {
+                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous year")
+                                    }
+                                    Text(
+                                        text = selectedYear.toString(),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    IconButton(onClick = { selectedYear += 1 }) {
+                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next year")
+                                    }
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .selectable(
+                                        selected = exportKind == ExportKind.ALL_TIME,
+                                        onClick = { exportKindName = ExportKind.ALL_TIME.name },
+                                        role = Role.RadioButton,
+                                    )
+                                    .padding(vertical = 8.dp),
+                            ) {
+                                RadioButton(selected = exportKind == ExportKind.ALL_TIME, onClick = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.export_all_time), modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.export_preview_title), style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = stringResource(R.string.export_preview_count, filteredLogs.size),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(
+                                if (exportFormat == ExportFormat.PDF) {
+                                    R.string.export_preview_desc
+                                } else {
+                                    R.string.export_preview_desc_csv
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
-
-            Spacer(modifier = Modifier.weight(1f))
 
             Button(
                 enabled = !isGenerating,
@@ -301,14 +387,32 @@ fun PdfExportScreen(
                     scope.launch {
                         isGenerating = true
                         try {
-                            val result = viewModel.export(range, filteredLogs, state.includeSleep, state.activeIndicators)
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "application/pdf"
-                                putExtra(Intent.EXTRA_STREAM, result.contentUri)
-                                putExtra(Intent.EXTRA_SUBJECT, "Moodband Clinical Report")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            val shareIntent = when (exportFormat) {
+                                ExportFormat.PDF -> {
+                                    val result = viewModel.export(range, filteredLogs, state.includeSleep, state.activeIndicators)
+                                    Intent(Intent.ACTION_SEND).apply {
+                                        type = "application/pdf"
+                                        putExtra(Intent.EXTRA_STREAM, result.contentUri)
+                                        putExtra(Intent.EXTRA_SUBJECT, "Moodband Clinical Report")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                }
+                                ExportFormat.CSV -> {
+                                    val result = viewModel.exportCsv(range, filteredLogs, state.includeSleep, state.activeIndicators)
+                                    Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/csv"
+                                        putExtra(Intent.EXTRA_STREAM, result.contentUri)
+                                        putExtra(Intent.EXTRA_SUBJECT, "Moodband Historic Data (CSV)")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                }
                             }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share Moodband PDF Report"))
+                            val chooserTitle = if (exportFormat == ExportFormat.PDF) {
+                                "Share Moodband PDF Report"
+                            } else {
+                                "Share Moodband CSV Data"
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
                         } catch (t: Throwable) {
                             snackbarHostState.showSnackbar("Export failed: ${t.message ?: "Unknown error"}")
                         } finally {
@@ -316,16 +420,34 @@ fun PdfExportScreen(
                         }
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
             ) {
                 if (isGenerating) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.export_generating))
+                    Text(
+                        stringResource(
+                            if (exportFormat == ExportFormat.PDF) {
+                                R.string.export_generating
+                            } else {
+                                R.string.export_generating_csv
+                            },
+                        ),
+                    )
                 } else {
                     Icon(Icons.Outlined.Share, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.export_generate_share))
+                    Text(
+                        stringResource(
+                            if (exportFormat == ExportFormat.PDF) {
+                                R.string.export_generate_share
+                            } else {
+                                R.string.export_generate_share_csv
+                            },
+                        ),
+                    )
                 }
             }
         }

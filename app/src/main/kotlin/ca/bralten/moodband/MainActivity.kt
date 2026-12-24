@@ -256,6 +256,7 @@ private fun MoodbandRoot(
                         moodLogRepository = container.moodLogRepository,
                         preferencesRepository = container.preferencesRepository,
                         pdfReportGenerator = container.pdfReportGenerator,
+                        csvReportGenerator = container.csvReportGenerator,
                         clock = container.clock,
                     ),
                 )

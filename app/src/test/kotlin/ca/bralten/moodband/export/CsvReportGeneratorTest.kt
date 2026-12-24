@@ -1,0 +1,284 @@
+package ca.bralten.moodband.export
+
+import ca.bralten.moodband.domain.model.DailyLog
+import ca.bralten.moodband.domain.model.DailyMedicationLog
+import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.OrthogonalIndicator
+import ca.bralten.moodband.domain.model.SleepSource
+import java.time.LocalDate
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CsvReportGeneratorTest {
+
+    @Test
+    fun emptyEntriesProduceHeaderOnlyWithSleep() {
+        val csv = CsvReportGenerator.buildCsvContent(
+            entries = emptyList(),
+            includeSleep = true,
+            activeIndicators = emptyList(),
+        )
+        assertEquals(
+            "date,baseline_mood,transient_high,transient_low,sleep_minutes,sleep_source,sleep_deep_minutes,sleep_rem_minutes,sleep_light_minutes,sleep_note,scheduled_doses_taken,scheduled_doses_total,prn_dose_events,medications,daily_note\r\n",
+            csv,
+        )
+    }
+
+    @Test
+    fun emptyEntriesProduceHeaderOnlyWithoutSleep() {
+        val csv = CsvReportGenerator.buildCsvContent(
+            entries = emptyList(),
+            includeSleep = false,
+            activeIndicators = emptyList(),
+        )
+        assertEquals(
+            "date,baseline_mood,transient_high,transient_low,scheduled_doses_taken,scheduled_doses_total,prn_dose_events,medications,daily_note\r\n",
+            csv,
+        )
+    }
+
+    @Test
+    fun entriesAreSortedAscendingByDate() {
+        val later = DailyLog(
+            date = LocalDate.of(2026, 5, 10),
+            baselineMood = 60,
+            transientHigh = null,
+            transientLow = null,
+            dailyNote = "later",
+            sleepMinutes = null,
+            sleepSource = SleepSource.NONE,
+            sleepNote = "",
+        )
+        val earlier = DailyLog(
+            date = LocalDate.of(2026, 5, 2),
+            baselineMood = 50,
+            transientHigh = null,
+            transientLow = null,
+            dailyNote = "earlier",
+            sleepMinutes = null,
+            sleepSource = SleepSource.NONE,
+            sleepNote = "",
+        )
+
+        val rows = parseCsvRows(
+            CsvReportGenerator.buildCsvContent(
+                entries = listOf(later, earlier),
+                includeSleep = false,
+            ),
+        )
+        assertEquals(3, rows.size)
+        assertEquals("2026-05-02", rows[1][0])
+        assertEquals("2026-05-10", rows[2][0])
+    }
+
+    @Test
+    fun fullDayRowIncludesMoodSleepMedsIndicatorsAndMixedState() {
+        val date = LocalDate.of(2026, 10, 15)
+        val entry = DailyLog(
+            date = date,
+            baselineMood = 55,
+            transientHigh = 72,
+            transientLow = 40,
+            dailyNote = "Steady morning, busy afternoon",
+            sleepMinutes = 435,
+            sleepSource = SleepSource.HEALTH_CONNECT,
+            sleepNote = "Woke once briefly",
+            sleepDeepMinutes = 85,
+            sleepRemMinutes = 95,
+            sleepLightMinutes = 255,
+            medicationLogs = listOf(
+                DailyMedicationLog(
+                    entryDate = date,
+                    masterMedicationId = 1L,
+                    medicationNameSnapshot = "Lithium",
+                    unitSnapshot = "mg",
+                    doseType = DoseType.SCHEDULED,
+                    taken = true,
+                    totalDose = 900.0,
+                    prnDoseCount = 0,
+                    timingNote = "BID",
+                ),
+                DailyMedicationLog(
+                    entryDate = date,
+                    masterMedicationId = 2L,
+                    medicationNameSnapshot = "Lamotrigine",
+                    unitSnapshot = "mg",
+                    doseType = DoseType.SCHEDULED,
+                    taken = false,
+                    totalDose = 12.5,
+                    prnDoseCount = 0,
+                    timingNote = "missed AM",
+                ),
+                DailyMedicationLog(
+                    entryDate = date,
+                    masterMedicationId = 3L,
+                    medicationNameSnapshot = "Quetiapine",
+                    unitSnapshot = "mg",
+                    doseType = DoseType.PRN,
+                    taken = true,
+                    totalDose = 25.0,
+                    prnDoseCount = 2,
+                    timingNote = "sleep",
+                ),
+            ),
+            indicatorScores = mapOf(
+                OrthogonalIndicator.RACING_CROWDED_THOUGHTS to 2, // UPWARD >= 2
+                OrthogonalIndicator.ANXIETY to 2, // DOWNWARD >= 2 (historical, not in activeIndicators)
+            ),
+        )
+
+        val csv = CsvReportGenerator.buildCsvContent(
+            entries = listOf(entry),
+            includeSleep = true,
+            activeIndicators = listOf(
+                OrthogonalIndicator.RACING_CROWDED_THOUGHTS,
+                OrthogonalIndicator.PHYSICAL_FATIGUE,
+            ),
+        )
+        val rows = parseCsvRows(csv)
+        assertEquals(2, rows.size)
+        val header = rows[0]
+        val values = rows[1]
+        assertEquals(header.size, values.size)
+        val byCol = header.zip(values).toMap()
+
+        assertEquals("2026-10-15", byCol["date"])
+        assertEquals("55", byCol["baseline_mood"])
+        assertEquals("72", byCol["transient_high"])
+        assertEquals("40", byCol["transient_low"])
+        assertEquals("435", byCol["sleep_minutes"])
+        assertEquals("HEALTH_CONNECT", byCol["sleep_source"])
+        assertEquals("85", byCol["sleep_deep_minutes"])
+        assertEquals("95", byCol["sleep_rem_minutes"])
+        assertEquals("255", byCol["sleep_light_minutes"])
+        assertEquals("Woke once briefly", byCol["sleep_note"])
+        assertEquals("1", byCol["scheduled_doses_taken"])
+        assertEquals("2", byCol["scheduled_doses_total"])
+        assertEquals("2", byCol["prn_dose_events"])
+        assertEquals(
+            "Lithium: 900 mg [BID]; Lamotrigine: Skipped (12.5 mg) [missed AM]; Quetiapine PRN: 25 mg (2x) [sleep]",
+            byCol["medications"],
+        )
+        assertEquals("true", byCol["mixed_state_day"])
+        assertEquals("2", byCol["indicator_racing_crowded_thoughts"])
+        assertEquals("2", byCol["indicator_anxiety"])
+        assertEquals("0", byCol["indicator_physical_fatigue"])
+        assertEquals("Steady morning, busy afternoon", byCol["daily_note"])
+    }
+
+    @Test
+    fun includeSleepFalseOmitsAllSleepColumns() {
+        val entry = DailyLog(
+            date = LocalDate.of(2026, 6, 1),
+            baselineMood = 50,
+            transientHigh = null,
+            transientLow = null,
+            dailyNote = "ok",
+            sleepMinutes = 420,
+            sleepSource = SleepSource.MANUAL,
+            sleepNote = "hidden",
+            sleepDeepMinutes = 60,
+            sleepRemMinutes = 90,
+            sleepLightMinutes = 270,
+        )
+        val rows = parseCsvRows(
+            CsvReportGenerator.buildCsvContent(entries = listOf(entry), includeSleep = false),
+        )
+        val header = rows[0]
+        assertFalse(header.any { it.startsWith("sleep_") })
+        assertEquals("ok", rows[1].last())
+    }
+
+    @Test
+    fun rfc4180EscapingHandlesCommasQuotesAndNewlines() {
+        val date = LocalDate.of(2026, 7, 4)
+        val entry = DailyLog(
+            date = date,
+            baselineMood = 48,
+            transientHigh = null,
+            transientLow = null,
+            dailyNote = "Line 1, with \"quotes\"\nLine 2\r\nLine 3",
+            sleepMinutes = 400,
+            sleepSource = SleepSource.MANUAL,
+            sleepNote = "Restless, \"vivid\" dreams\nWoke early",
+            medicationLogs = listOf(
+                DailyMedicationLog(
+                    entryDate = date,
+                    masterMedicationId = 1L,
+                    medicationNameSnapshot = "Med A",
+                    unitSnapshot = "mg",
+                    doseType = DoseType.SCHEDULED,
+                    taken = true,
+                    totalDose = 10.0,
+                    prnDoseCount = 0,
+                    timingNote = "with food, \"AM\"",
+                ),
+            ),
+        )
+
+        val csv = CsvReportGenerator.buildCsvContent(entries = listOf(entry), includeSleep = true)
+        assertTrue(csv.endsWith("\r\n"))
+
+        val rows = parseCsvRows(csv)
+        assertEquals(2, rows.size)
+        val byCol = rows[0].zip(rows[1]).toMap()
+        assertEquals("Line 1, with \"quotes\"\nLine 2\r\nLine 3", byCol["daily_note"])
+        assertEquals("Restless, \"vivid\" dreams\nWoke early", byCol["sleep_note"])
+        assertEquals("Med A: 10 mg [with food, \"AM\"]", byCol["medications"])
+    }
+
+    private fun parseCsvRows(csv: String): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        var currentRow = mutableListOf<String>()
+        val field = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < csv.length) {
+            val ch = csv[i]
+            if (inQuotes) {
+                if (ch == '"') {
+                    if (i + 1 < csv.length && csv[i + 1] == '"') {
+                        field.append('"')
+                        i++
+                    } else {
+                        inQuotes = false
+                    }
+                } else {
+                    field.append(ch)
+                }
+            } else {
+                when (ch) {
+                    '"' -> inQuotes = true
+                    ',' -> {
+                        currentRow.add(field.toString())
+                        field.setLength(0)
+                    }
+                    '\r' -> {
+                        if (i + 1 < csv.length && csv[i + 1] == '\n') {
+                            i++
+                        }
+                        currentRow.add(field.toString())
+                        field.setLength(0)
+                        rows.add(currentRow)
+                        currentRow = mutableListOf()
+                    }
+                    '\n' -> {
+                        currentRow.add(field.toString())
+                        field.setLength(0)
+                        rows.add(currentRow)
+                        currentRow = mutableListOf()
+                    }
+                    else -> field.append(ch)
+                }
+            }
+            i++
+        }
+        if (field.isNotEmpty() || currentRow.isNotEmpty()) {
+            currentRow.add(field.toString())
+            rows.add(currentRow)
+        }
+        return rows
+    }
+}
