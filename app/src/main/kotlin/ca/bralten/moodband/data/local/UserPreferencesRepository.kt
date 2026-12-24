@@ -26,6 +26,7 @@ class UserPreferencesRepository(private val context: Context) {
         val OVERNIGHT_CUTOFF_MINUTES = intPreferencesKey("overnight_cutoff_minutes")
         val SLEEP_TRACKING_MODE = stringPreferencesKey("sleep_tracking_mode")
         val MANUAL_SLEEP_REMINDER_MODE = stringPreferencesKey("manual_sleep_reminder_mode")
+        val PREFERRED_HC_SLEEP_SOURCE = stringPreferencesKey("preferred_hc_sleep_source")
         val MOOD_REMINDER_ENABLED = booleanPreferencesKey("mood_reminder_enabled")
         val MOOD_REMINDER_TIME_MINUTES = intPreferencesKey("mood_reminder_time_minutes")
         val SLEEP_REMINDER_TIME_MINUTES = intPreferencesKey("sleep_reminder_time_minutes")
@@ -51,6 +52,7 @@ class UserPreferencesRepository(private val context: Context) {
             overnightCutoffMinutes = (prefs[Keys.OVERNIGHT_CUTOFF_MINUTES] ?: 6 * 60).coerceIn(0, 23 * 60 + 59),
             sleepTrackingMode = sleepMode,
             manualSleepReminderMode = manualSleepReminderMode,
+            preferredHealthConnectSleepSource = prefs[Keys.PREFERRED_HC_SLEEP_SOURCE]?.takeIf { it.isNotBlank() },
             moodReminderEnabled = prefs[Keys.MOOD_REMINDER_ENABLED] ?: false,
             moodReminderTimeMinutes = (prefs[Keys.MOOD_REMINDER_TIME_MINUTES] ?: 20 * 60).coerceIn(0, 23 * 60 + 59),
             sleepReminderTimeMinutes = (prefs[Keys.SLEEP_REMINDER_TIME_MINUTES] ?: 8 * 60).coerceIn(0, 23 * 60 + 59),
@@ -71,6 +73,17 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setManualSleepReminderMode(mode: ManualSleepReminderMode) {
         context.moodbandDataStore.edit { it[Keys.MANUAL_SLEEP_REMINDER_MODE] = mode.name }
+    }
+
+    suspend fun setPreferredHealthConnectSleepSource(packageName: String?) {
+        context.moodbandDataStore.edit { prefs ->
+            val clean = packageName?.trim().orEmpty()
+            if (clean.isEmpty()) {
+                prefs.remove(Keys.PREFERRED_HC_SLEEP_SOURCE)
+            } else {
+                prefs[Keys.PREFERRED_HC_SLEEP_SOURCE] = clean
+            }
+        }
     }
 
     suspend fun setMoodReminderEnabled(enabled: Boolean) {

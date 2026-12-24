@@ -123,6 +123,7 @@ class DailyLogViewModel(
                 val effective = EffectiveDateResolver.effectiveLogDate(now, prefs.overnightCutoffTime)
                 val isOvernight = EffectiveDateResolver.isBeforeOvernightCutoff(now, prefs.overnightCutoffTime)
                 val oldMode = _uiState.value.preferences.sleepTrackingMode
+                val oldPreferred = _uiState.value.preferences.preferredHealthConnectSleepSource
                 _uiState.update {
                     it.copy(
                         preferences = prefs,
@@ -132,6 +133,13 @@ class DailyLogViewModel(
                 }
                 if (oldMode != SleepTrackingMode.HEALTH_CONNECT &&
                     prefs.sleepTrackingMode == SleepTrackingMode.HEALTH_CONNECT
+                ) {
+                    refreshHealthConnectSleep(autoOnly = true)
+                } else if (
+                    prefs.sleepTrackingMode == SleepTrackingMode.HEALTH_CONNECT &&
+                    oldPreferred != prefs.preferredHealthConnectSleepSource &&
+                    !_uiState.value.hasExistingEntry &&
+                    !_uiState.value.isDirty
                 ) {
                     refreshHealthConnectSleep(autoOnly = true)
                 }
@@ -193,6 +201,29 @@ class DailyLogViewModel(
         }
         if (rolledOver && wasOnPreviousDefault && !currentState.isDirty) {
             loadDate(newEffective)
+        } else if (!rolledOver && !currentState.isDirty) {
+            val targetDate = currentState.selectedDate
+            viewModelScope.launch {
+                val stored = moodLogRepository.getLogForDate(targetDate) ?: return@launch
+                _uiState.update { state ->
+                    if (state.selectedDate != targetDate || state.isDirty) return@update state
+                    val sleepChanged = stored.sleepMinutes != state.sleepMinutes ||
+                        stored.sleepSource != state.sleepSource ||
+                        stored.sleepRemMinutes != state.sleepRemMinutes ||
+                        stored.sleepLightMinutes != state.sleepLightMinutes ||
+                        stored.sleepDeepMinutes != state.sleepDeepMinutes
+                    if (!sleepChanged) return@update state
+                    state.copy(
+                        hasExistingEntry = true,
+                        sleepMinutes = stored.sleepMinutes,
+                        sleepSource = stored.sleepSource,
+                        sleepRemMinutes = stored.sleepRemMinutes,
+                        sleepLightMinutes = stored.sleepLightMinutes,
+                        sleepDeepMinutes = stored.sleepDeepMinutes,
+                        sleepSyncVersion = state.sleepSyncVersion + 1,
+                    )
+                }
+            }
         }
     }
 
@@ -356,7 +387,13 @@ class DailyLogViewModel(
                 return@launch
             }
 
-            when (val result = healthConnectRepository.fetchSleepForWakeDate(targetDate)) {
+            val preferredSource = preferencesRepository.getCurrent().preferredHealthConnectSleepSource
+            when (
+                val result = healthConnectRepository.fetchSleepForWakeDate(
+                    wakeDate = targetDate,
+                    preferredSourcePackage = preferredSource,
+                )
+            ) {
                 is SleepFetchResult.Success -> {
                     _uiState.update { state ->
                         if (state.selectedDate != targetDate) return@update state
@@ -374,7 +411,11 @@ class DailyLogViewModel(
                                 sleepLightMinutes = sleepData.lightMinutes,
                                 sleepDeepMinutes = sleepData.deepMinutes,
                                 isFetchingHealthConnect = false,
-                                healthConnectStatusMessage = if (!autoOnly) "Synced from Health Connect." else null,
+                                healthConnectStatusMessage = if (!autoOnly) {
+                                    sleepData.sourceSummary?.let { "Synced via $it." } ?: "Synced from Health Connect."
+                                } else {
+                                    null
+                                },
                                 isDirty = state.isDirty || !autoOnly || changed,
                                 sleepSyncVersion = state.sleepSyncVersion + 1,
                             )

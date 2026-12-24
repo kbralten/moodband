@@ -189,6 +189,16 @@
     <string name="settings_morning_reminder_time">Morning Reminder Time</string>
     <string name="settings_manual_with_mood">Log alongside daily mood check-in</string>
     <string name="settings_hc_granted">Health Connect sleep permission granted.</string>
+    <string name="settings_hc_source_title">Preferred Sleep Source</string>
+    <string name="settings_hc_source_desc">Used when multiple apps record overlapping sleep. Other apps still act as a fallback when this source has no data.</string>
+    <string name="settings_hc_source_auto">Automatic</string>
+    <string name="settings_hc_source_auto_desc">Pick the best single source per night</string>
+    <string name="settings_hc_source_none_found">No sleep sources found in the last 90 days.</string>
+    <string name="settings_hc_resync_btn">Re-sync Past Sleep Data</string>
+    <string name="settings_hc_resyncing_btn">Re-syncing Sleep Data…</string>
+    <string name="settings_hc_resync_desc">Updates previously imported Health Connect nights using your current source preference. Manual sleep overrides and notes are preserved.</string>
+    <string name="settings_hc_debug_export_btn">Export Raw Health Connect Sleep (Debug)</string>
+    <string name="settings_hc_debug_exporting_btn">Exporting Raw Sleep Data…</string>
     <string name="settings_hc_unavailable">Health Connect app is not installed or needs an update.</string>
     <string name="settings_hc_open">Open Health Connect</string>
     <string name="settings_mood_reminder_title">Mood Check-in Reminder</string>

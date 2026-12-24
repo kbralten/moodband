@@ -103,6 +103,7 @@ data class UserPreferences(
   val overnightCutoffMinutes: Int = 6 * 60,
   val sleepTrackingMode: SleepTrackingMode = SleepTrackingMode.MANUAL,
   val manualSleepReminderMode: ManualSleepReminderMode = ManualSleepReminderMode.WITH_MOOD_CHECKIN,
+  val preferredHealthConnectSleepSource: String? = null,
   val moodReminderEnabled: Boolean = false,
   val moodReminderTimeMinutes: Int = 20 * 60,
   val sleepReminderTimeMinutes: Int = 8 * 60,

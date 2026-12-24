@@ -7,6 +7,7 @@ import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MedicationRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
 import ca.bralten.moodband.export.CsvReportGenerator
+import ca.bralten.moodband.export.HealthConnectSleepDebugExporter
 import ca.bralten.moodband.export.PdfReportGenerator
 import ca.bralten.moodband.notifications.ReminderConstants
 import ca.bralten.moodband.notifications.ReminderScheduler
@@ -27,6 +28,8 @@ class AppContainer(application: Application) {
     val reminderScheduler: ReminderScheduler = ReminderScheduler(application)
     val pdfReportGenerator: PdfReportGenerator = PdfReportGenerator(application, clock)
     val csvReportGenerator: CsvReportGenerator = CsvReportGenerator(application)
+    val healthConnectSleepDebugExporter: HealthConnectSleepDebugExporter =
+        HealthConnectSleepDebugExporter(application, clock)
 }
 
 class MoodbandApplication : Application() {

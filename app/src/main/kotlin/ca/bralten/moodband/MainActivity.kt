@@ -220,7 +220,9 @@ private fun MoodbandRoot(
                     factory = SettingsViewModel.Factory(
                         preferencesRepository = container.preferencesRepository,
                         medicationRepository = container.medicationRepository,
+                        moodLogRepository = container.moodLogRepository,
                         healthConnectRepository = container.healthConnectRepository,
+                        healthConnectSleepDebugExporter = container.healthConnectSleepDebugExporter,
                         reminderScheduler = container.reminderScheduler,
                     ),
                 )

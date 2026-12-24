@@ -2,6 +2,7 @@ package ca.bralten.moodband.ui.settings
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
@@ -27,15 +29,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Medication
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -54,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,18 +84,28 @@ import androidx.lifecycle.viewModelScope
 import ca.bralten.moodband.R
 import ca.bralten.moodband.data.health.HealthConnectAvailability
 import ca.bralten.moodband.data.health.HealthConnectSleepRepository
+import ca.bralten.moodband.data.health.HealthConnectSleepSource
+import ca.bralten.moodband.data.health.SleepBatchFetchResult
+import ca.bralten.moodband.data.health.SleepRawRecordsResult
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MedicationRepository
+import ca.bralten.moodband.data.repository.MoodLogRepository
 import ca.bralten.moodband.domain.model.ManualSleepReminderMode
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
+import ca.bralten.moodband.domain.model.SleepSource
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.domain.model.UserPreferences
+import ca.bralten.moodband.export.GeneratedDebugSleepExport
+import ca.bralten.moodband.export.HealthConnectSleepDebugExporter
 import ca.bralten.moodband.notifications.ReminderScheduler
 import ca.bralten.moodband.ui.common.formatLocalTime
 import java.time.LocalTime
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -99,29 +115,54 @@ data class SettingsUiState(
     val activeMedicationCount: Int = 0,
     val healthConnectAvailability: HealthConnectAvailability = HealthConnectAvailability.UNAVAILABLE,
     val hasHealthConnectPermission: Boolean = false,
+    val discoveredSleepSources: List<HealthConnectSleepSource> = emptyList(),
+    val isLoadingSleepSources: Boolean = false,
+    val isResyncingSleep: Boolean = false,
+    val isExportingDebugSleep: Boolean = false,
+)
+
+private data class HealthConnectUiSlice(
+    val availability: HealthConnectAvailability,
+    val hasPermission: Boolean,
+    val discoveredSources: List<HealthConnectSleepSource> = emptyList(),
+    val isLoadingSources: Boolean = false,
+    val isResyncingSleep: Boolean = false,
+    val isExportingDebugSleep: Boolean = false,
 )
 
 class SettingsViewModel(
     private val preferencesRepository: UserPreferencesRepository,
     medicationRepository: MedicationRepository,
+    private val moodLogRepository: MoodLogRepository,
     private val healthConnectRepository: HealthConnectSleepRepository,
+    private val healthConnectSleepDebugExporter: HealthConnectSleepDebugExporter,
     private val reminderScheduler: ReminderScheduler,
 ) : ViewModel() {
 
     private val hcState = MutableStateFlow(
-        healthConnectRepository.getAvailability() to false,
+        HealthConnectUiSlice(
+            availability = healthConnectRepository.getAvailability(),
+            hasPermission = false,
+        ),
     )
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events: SharedFlow<String> = _events.asSharedFlow()
 
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesRepository.preferences,
         medicationRepository.observeActiveMedications(),
         hcState,
-    ) { prefs, meds, (hcAvail, hcPerm) ->
+    ) { prefs, meds, hc ->
         SettingsUiState(
             preferences = prefs,
             activeMedicationCount = meds.size,
-            healthConnectAvailability = hcAvail,
-            hasHealthConnectPermission = hcPerm,
+            healthConnectAvailability = hc.availability,
+            hasHealthConnectPermission = hc.hasPermission,
+            discoveredSleepSources = hc.discoveredSources,
+            isLoadingSleepSources = hc.isLoadingSources,
+            isResyncingSleep = hc.isResyncingSleep,
+            isExportingDebugSleep = hc.isExportingDebugSleep,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
@@ -137,7 +178,132 @@ class SettingsViewModel(
             } else {
                 false
             }
-            hcState.value = avail to perm
+            if (avail == HealthConnectAvailability.AVAILABLE && perm) {
+                hcState.value = hcState.value.copy(
+                    availability = avail,
+                    hasPermission = true,
+                    isLoadingSources = true,
+                )
+                val sources = healthConnectRepository.discoverSleepSources()
+                hcState.value = hcState.value.copy(
+                    availability = avail,
+                    hasPermission = true,
+                    discoveredSources = sources,
+                    isLoadingSources = false,
+                )
+            } else {
+                hcState.value = hcState.value.copy(
+                    availability = avail,
+                    hasPermission = false,
+                    discoveredSources = emptyList(),
+                    isLoadingSources = false,
+                )
+            }
+        }
+    }
+
+    fun setPreferredHealthConnectSleepSource(packageName: String?) {
+        viewModelScope.launch {
+            preferencesRepository.setPreferredHealthConnectSleepSource(packageName)
+        }
+    }
+
+    fun resyncHealthConnectSleep() {
+        if (hcState.value.isResyncingSleep) return
+        viewModelScope.launch {
+            hcState.value = hcState.value.copy(isResyncingSleep = true)
+            try {
+                val preferredSource = preferencesRepository.getCurrent().preferredHealthConnectSleepSource
+                val hcLogs = moodLogRepository.getAllLogs()
+                    .filter { it.sleepSource == SleepSource.HEALTH_CONNECT }
+                if (hcLogs.isEmpty()) {
+                    _events.tryEmit("No previously synced Health Connect sleep entries to update.")
+                    return@launch
+                }
+
+                when (
+                    val result = healthConnectRepository.fetchSleepForWakeDates(
+                        wakeDates = hcLogs.map { it.date }.toSet(),
+                        preferredSourcePackage = preferredSource,
+                    )
+                ) {
+                    is SleepBatchFetchResult.Success -> {
+                        var updatedCount = 0
+                        for (log in hcLogs) {
+                            val data = result.byDate[log.date] ?: continue
+                            val changed = log.sleepMinutes != data.totalMinutes ||
+                                log.sleepDeepMinutes != data.deepMinutes ||
+                                log.sleepRemMinutes != data.remMinutes ||
+                                log.sleepLightMinutes != data.lightMinutes
+                            if (changed) {
+                                moodLogRepository.saveDailyLog(
+                                    log.copy(
+                                        sleepMinutes = data.totalMinutes,
+                                        sleepSource = SleepSource.HEALTH_CONNECT,
+                                        sleepRemMinutes = data.remMinutes,
+                                        sleepLightMinutes = data.lightMinutes,
+                                        sleepDeepMinutes = data.deepMinutes,
+                                    ),
+                                )
+                                updatedCount++
+                            }
+                        }
+                        val sources = healthConnectRepository.discoverSleepSources()
+                        hcState.value = hcState.value.copy(discoveredSources = sources)
+                        if (updatedCount > 0) {
+                            _events.tryEmit("Re-synced Health Connect sleep: updated $updatedCount of ${hcLogs.size} day(s).")
+                        } else {
+                            _events.tryEmit("All ${hcLogs.size} Health Connect sleep day(s) are already up to date.")
+                        }
+                    }
+                    SleepBatchFetchResult.PermissionMissing -> {
+                        hcState.value = hcState.value.copy(hasPermission = false)
+                        _events.tryEmit("Grant Health Connect sleep read permission to re-sync.")
+                    }
+                    SleepBatchFetchResult.Unavailable -> {
+                        _events.tryEmit("Health Connect is unavailable.")
+                    }
+                    is SleepBatchFetchResult.Error -> {
+                        _events.tryEmit("Re-sync failed: ${result.message}")
+                    }
+                }
+            } finally {
+                hcState.value = hcState.value.copy(isResyncingSleep = false)
+            }
+        }
+    }
+
+    fun exportRawHealthConnectSleep(onShareReady: (GeneratedDebugSleepExport) -> Unit) {
+        if (hcState.value.isExportingDebugSleep) return
+        viewModelScope.launch {
+            hcState.value = hcState.value.copy(isExportingDebugSleep = true)
+            try {
+                when (val result = healthConnectRepository.fetchAllRawSleepRecords()) {
+                    is SleepRawRecordsResult.Success -> {
+                        val preferredSource = preferencesRepository.getCurrent().preferredHealthConnectSleepSource
+                        val exported = healthConnectSleepDebugExporter.exportRawSleepRecords(
+                            records = result.records,
+                            preferredSourcePackage = preferredSource,
+                            labelForPackage = healthConnectRepository::resolveAppLabel,
+                        )
+                        onShareReady(exported)
+                    }
+                    SleepRawRecordsResult.PermissionMissing -> {
+                        hcState.value = hcState.value.copy(hasPermission = false)
+                        _events.tryEmit("Grant Health Connect sleep read permission to export raw records.")
+                    }
+                    SleepRawRecordsResult.Unavailable -> {
+                        _events.tryEmit("Health Connect is unavailable.")
+                    }
+                    is SleepRawRecordsResult.Error -> {
+                        _events.tryEmit("Debug export failed: ${result.message}")
+                    }
+                }
+            } catch (t: Throwable) {
+                _events.tryEmit("Debug export failed: ${t.message ?: "Unknown error"}")
+            } finally {
+                hcState.value = hcState.value.copy(isExportingDebugSleep = false)
+            }
         }
     }
 
@@ -195,7 +361,9 @@ class SettingsViewModel(
     class Factory(
         private val preferencesRepository: UserPreferencesRepository,
         private val medicationRepository: MedicationRepository,
+        private val moodLogRepository: MoodLogRepository,
         private val healthConnectRepository: HealthConnectSleepRepository,
+        private val healthConnectSleepDebugExporter: HealthConnectSleepDebugExporter,
         private val reminderScheduler: ReminderScheduler,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -203,7 +371,9 @@ class SettingsViewModel(
             return SettingsViewModel(
                 preferencesRepository = preferencesRepository,
                 medicationRepository = medicationRepository,
+                moodLogRepository = moodLogRepository,
                 healthConnectRepository = healthConnectRepository,
+                healthConnectSleepDebugExporter = healthConnectSleepDebugExporter,
                 reminderScheduler = reminderScheduler,
             ) as T
         }
@@ -233,6 +403,9 @@ fun SettingsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs = state.preferences
     val context = LocalContext.current
+    val isDebugBuild = remember(context) {
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -302,6 +475,12 @@ fun SettingsScreen(
     LifecycleResumeEffect(Unit) {
         viewModel.refreshHealthConnectStatus()
         onPauseOrDispose {}
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
     }
 
     Scaffold(
@@ -475,6 +654,169 @@ fun SettingsScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.primary,
                                         )
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Text(
+                                            text = stringResource(R.string.settings_hc_source_title),
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.settings_hc_source_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+
+                                        val savedSource = prefs.preferredHealthConnectSleepSource
+                                        val sourceOptions = remember(state.discoveredSleepSources, savedSource) {
+                                            if (savedSource != null && state.discoveredSleepSources.none { it.packageName == savedSource }) {
+                                                state.discoveredSleepSources + HealthConnectSleepSource(
+                                                    packageName = savedSource,
+                                                    appName = healthConnectRepository.resolveAppLabel(savedSource),
+                                                )
+                                            } else {
+                                                state.discoveredSleepSources
+                                            }
+                                        }
+
+                                        Column(modifier = Modifier.selectableGroup()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .selectable(
+                                                        selected = savedSource == null,
+                                                        onClick = { viewModel.setPreferredHealthConnectSleepSource(null) },
+                                                        role = Role.RadioButton,
+                                                    )
+                                                    .padding(vertical = 6.dp),
+                                            ) {
+                                                RadioButton(selected = savedSource == null, onClick = null)
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = stringResource(R.string.settings_hc_source_auto),
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                    )
+                                                    Text(
+                                                        text = stringResource(R.string.settings_hc_source_auto_desc),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+
+                                            for (source in sourceOptions) {
+                                                val isSelected = savedSource == source.packageName
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .selectable(
+                                                            selected = isSelected,
+                                                            onClick = {
+                                                                viewModel.setPreferredHealthConnectSleepSource(source.packageName)
+                                                            },
+                                                            role = Role.RadioButton,
+                                                        )
+                                                        .padding(vertical = 6.dp),
+                                                ) {
+                                                    RadioButton(selected = isSelected, onClick = null)
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = source.appName,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.Medium,
+                                                        )
+                                                        if (source.appName != source.packageName) {
+                                                            Text(
+                                                                text = source.packageName,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (!state.isLoadingSleepSources && sourceOptions.isEmpty()) {
+                                            Text(
+                                                text = stringResource(R.string.settings_hc_source_none_found),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        OutlinedButton(
+                                            enabled = !state.isResyncingSleep,
+                                            onClick = { viewModel.resyncHealthConnectSleep() },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            if (state.isResyncingSleep) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp,
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(stringResource(R.string.settings_hc_resyncing_btn))
+                                            } else {
+                                                Icon(Icons.Outlined.Refresh, contentDescription = null)
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(stringResource(R.string.settings_hc_resync_btn))
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.settings_hc_resync_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        if (isDebugBuild) {
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            TextButton(
+                                                enabled = !state.isExportingDebugSleep,
+                                                onClick = {
+                                                    viewModel.exportRawHealthConnectSleep { exported ->
+                                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                            type = "application/json"
+                                                            putExtra(Intent.EXTRA_STREAM, exported.contentUri)
+                                                            putExtra(
+                                                                Intent.EXTRA_SUBJECT,
+                                                                "Moodband Raw Health Connect Sleep Debug",
+                                                            )
+                                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                        }
+                                                        context.startActivity(
+                                                            Intent.createChooser(
+                                                                shareIntent,
+                                                                "Share Raw Health Connect Sleep JSON",
+                                                            ),
+                                                        )
+                                                    }
+                                                },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                if (state.isExportingDebugSleep) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(16.dp),
+                                                        strokeWidth = 2.dp,
+                                                    )
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Text(stringResource(R.string.settings_hc_debug_exporting_btn))
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.BugReport,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Text(stringResource(R.string.settings_hc_debug_export_btn))
+                                                }
+                                            }
+                                        }
                                     } else {
                                         FilledTonalButton(
                                             onClick = {
