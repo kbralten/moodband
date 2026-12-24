@@ -20,3 +20,5 @@ plan.md
 *.jks
 *.keystore
 !app/debug.keystore
+
+.vscode/
