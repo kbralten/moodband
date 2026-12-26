@@ -1,6 +1,6 @@
 # Moodband
 
-Moodband is a private, offline-first Android app for tracking daily mood using the **Fieve-Dunner mood scale (0–100)**, intraday mood swings, medications, sleep, and optional symptom indicators. Everything stays on your phone, and you can export clean, clinician-ready PDF reports whenever you want to share your history.
+Moodband is a private, offline-first Android app for tracking daily mood using the **Fieve-Dunner mood scale (0–100)**, intraday mood swings, medications, sleep, optional symptom indicators, and **external observer perspectives**. Everything stays on your phone—with zero cloud accounts or servers—and you can export clean, clinician-ready PDF reports or CSV data whenever you want to share your history.
 
 ---
 
@@ -30,18 +30,29 @@ Track nuanced patterns that a single mood score can miss using an optional libra
 - **Three rating lenses:** *Presence / Intensity*, *Subjective Distress / Urgency*, and *Functional Impact*, each with clear 0–3 descriptions.
 - **Zero friction on baseline days:** Enable only the indicators relevant to you; they default to `0 (None)` on daily check-ins so a calm day requires no extra taps.
 
+### Observer & Companion Mode (Serverless)
+Compare **self-ratings** with an external perspective from a trusted partner, spouse, or family member—with zero servers or cloud syncing. Both perspectives live in the same app, and disagreements are preserved as meaningful data rather than averaged away:
+- **Two app modalities (single APK):** On first launch (and switchable in **Settings** without losing local data), choose between **Primary Mode** (full self-tracking app) and **Standalone Observer Mode** (stripped-down companion app with only **Log**, **History**, **Sync**, and **Settings** plus an independent daily reminder). Existing installs silently stay in Primary Mode.
+- **Pass-the-Phone check-in:** Hand the phone over during or after your daily check-in for a blind Observer rating (hides your scores, sleep, meds, and notes while preserving any unsaved draft). Includes optional baseline mood, collapsed optional transients, configurable observable indicators, an optional note, and a simple **Done** confirmation to return to side-by-side comparison.
+- **One-time Seed Config pairing (`moodband://config`):** Share a Setup QR code or link from Primary **Settings** to pair a Standalone Observer device and seed recommended starting indicators (the Observer can customize them freely afterward).
+- **`.moodband` batch sync (primary sync method):** Export gzipped, versioned JSON `.moodband` files (*Since Last Export*, *Last 30 Days*, or *All Data*). Opening a `.moodband` file (or picking it in Primary **Settings**) shows an interactive **Import Preview** (New / Updated / Unchanged counts, `subjectId` mismatch confirmation, and unknown indicator notice) and merges idempotently by date, tracker ID, and observer ID without overwriting newer entries.
+- **Single-day QR / link quick override (`moodband://obs`):** Share any single day from Standalone Observer's **Log**, **History**, or **Sync** tab as a compact QR code or link for immediate in-person scanning or link import on Primary.
+- **Version-safe indicators:** If an imported entry contains an indicator from a newer version of Moodband, it is stored safely and surfaced with an in-app update notice—automatically resolving once updated.
+
 ### History Calendar
-- Browse month by month to see your logged days at a glance.
+- Browse month by month to see your logged days at a glance, including **Observer-only days** (shown with outlined Observer badges).
 - Tap any date on the calendar to review, edit, or backfill an entry.
 
 ### Insights & Mood Band Charts
 - View your data over **7D**, **30D**, **90D**, **1Y**, or **All Time**.
 - Explore the interactive **Mood Band & Correlations** timeline chart—tap any point to inspect that day.
+- When Observer data is present, toggle **Show Observer** to overlay hollow Observer markers, offset dashed transient whiskers, faint dashed trend lines, divergence gap connectors (`≥ 10 pts`), split-cell indicator heatmaps (highlighted when severity differs by `≥ 2`), and dedicated `(Obs)` indicator rows, alongside a **Self vs. Observer Comparison** summary card.
 - Review summary statistics including **Mean Baseline**, **Range (Low–High)**, **Transient swings**, **Medication Adherence**, **Average Sleep Duration** (with Health Connect stage counts), and **Orthogonal Indicator** frequencies.
 
-### Clinician PDF Reports
-- Generate formatted PDF reports for **Monthly**, **Yearly**, or **All-Time** ranges.
-- Each report includes summary statistics, Mood Band & Trend charts, active orthogonal indicators, and a chronological table of scores, transients, snapshotted medications, sleep, and notes.
+### Clinician PDF & CSV Exports
+- Generate formatted **PDF** reports or **CSV** data exports for **Monthly**, **Yearly**, or **All-Time** ranges.
+- PDFs include summary statistics, Mood Band & Trend charts, active orthogonal indicators, and a chronological table of scores, transients, snapshotted medications, sleep, and notes.
+- When Observer data exists in the selected range, an **Include Observer Data** toggle (on by default) includes Observer-only days, chart overlays, summary metrics, `observer_*` CSV columns, and Observer notes printed directly beneath the Primary Daily Note on each chronological PDF row (unrecognized future indicators are omitted from clinician PDFs).
 - Share directly via Android's share sheet.
 
 ### Reminders & Personalization
@@ -58,7 +69,10 @@ Track nuanced patterns that a single mood score can miss using an optional libra
 3. **Choose optional indicators (Settings → Orthogonal Indicators):** Enable any upward activation or downward distress indicators you want to track alongside your mood score.
 4. **Log daily (Log tab):** Select your baseline mood, add optional intraday highs/lows, mark medications, enter or sync sleep, tap any active indicators (`1–3`), and add a daily note. Tap **Save Entry**.
 5. **Review & backfill (History tab):** Use the calendar to view past entries or fill in missed days.
-6. **Spot trends & share (Insights tab):** Filter by time range, inspect the timeline chart and stats, and tap **Export Clinician PDF Report** when you are ready for an appointment.
+6. **Spot trends & share (Insights tab):** Filter by time range, inspect the timeline chart and stats, and tap **Export Report (PDF / CSV)** when you are ready for an appointment.
+7. **Add an observer (optional — Settings → Observer & Companion Mode):**
+   - *Single device:* Enable **Include Observer Check-in**, optionally set a display label and observable indicators, then tap **Hand Off to Observer** on any daily check-in.
+   - *Two devices:* Tap **Share Observer Setup (QR / Link)** on Primary and scan/paste it in **Standalone Observer Mode** on the observer's phone. Sync batches anytime with `.moodband` files or share a single day via QR/link.
 
 ---
 
@@ -66,6 +80,7 @@ Track nuanced patterns that a single mood score can miss using an optional libra
 
 - **100% on-device storage:** All logs, medications, and notes are stored locally in a SQLite database on your phone.
 - **No accounts or cloud tracking:** Moodband has no cloud accounts, analytics trackers, or external uploads.
+- **Serverless observer sharing:** Observer setup codes (`moodband://config`), single-day overrides (`moodband://obs`), and `.moodband` batch files are exchanged directly between devices via QR code or Android's share sheet—never through a Moodband server.
 - **On-device Health Connect access:** When enabled, sleep data is read strictly on-device to display alongside your mood ratings.
 - **Android Auto Backup:** Configured to work with Android Auto Backup and device-to-device transfer so your history moves with you when changing phones.
 
