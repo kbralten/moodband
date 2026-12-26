@@ -1,6 +1,7 @@
 package ca.bralten.moodband.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -85,6 +86,11 @@ class OrthogonalIndicatorsSettingsViewModel(
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    val primaryEnabledIndicators: StateFlow<Set<OrthogonalIndicator>> =
+        preferencesRepository.preferences
+            .map { it.enabledIndicators }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
     fun setIndicatorEnabled(indicator: OrthogonalIndicator, enabled: Boolean) {
         viewModelScope.launch {
             when (target) {
@@ -119,6 +125,7 @@ fun OrthogonalIndicatorsSettingsScreen(
     target: IndicatorSettingsTarget = IndicatorSettingsTarget.PRIMARY,
 ) {
     val enabledIndicators by viewModel.enabledIndicators.collectAsStateWithLifecycle()
+    val primaryEnabledIndicators by viewModel.primaryEnabledIndicators.collectAsStateWithLifecycle()
     var polarityFilterName by rememberSaveable { mutableStateOf(PolarityFilter.ALL.name) }
     val polarityFilter = runCatching { PolarityFilter.valueOf(polarityFilterName) }.getOrDefault(PolarityFilter.ALL)
 
@@ -286,6 +293,8 @@ fun OrthogonalIndicatorsSettingsScreen(
                         IndicatorCatalogItemCard(
                             indicator = indicator,
                             enabled = indicator in enabledIndicators,
+                            isTrackedByPrimary = target == IndicatorSettingsTarget.PASS_THE_PHONE_OBSERVER &&
+                                indicator in primaryEnabledIndicators,
                             onToggle = { enabled ->
                                 viewModel.setIndicatorEnabled(indicator, enabled)
                             },
@@ -297,15 +306,24 @@ fun OrthogonalIndicatorsSettingsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun IndicatorCatalogItemCard(
     indicator: OrthogonalIndicator,
     enabled: Boolean,
+    isTrackedByPrimary: Boolean = false,
     onToggle: (Boolean) -> Unit,
 ) {
     var anchorsExpanded by rememberSaveable(indicator.name) { mutableStateOf(false) }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        border = if (isTrackedByPrimary) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+        } else {
+            null
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(14.dp),
@@ -333,16 +351,35 @@ private fun IndicatorCatalogItemCard(
                         IndicatorLens.FUNCTIONAL_IMPACT ->
                             MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
                     }
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = badgeBg,
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(
-                            text = indicator.lens.shortLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = badgeFg,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = badgeBg,
+                        ) {
+                            Text(
+                                text = indicator.lens.shortLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeFg,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (isTrackedByPrimary) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.observer_indicator_primary_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                     }
                 }
                 Switch(

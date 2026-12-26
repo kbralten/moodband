@@ -254,6 +254,7 @@
     <string name="settings_observer_indicators_title">Observer Orthogonal Indicators</string>
     <string name="observer_indicators_settings_title">Observer Indicators</string>
     <string name="observer_indicators_intro_body">Choose which externally observable indicators appear on the Pass-the-Phone Observer check-in screen.</string>
+    <string name="observer_indicator_primary_badge">Tracked by Primary</string>
 
     <string name="observer_card_title">Observer Check-in</string>
     <string name="observer_card_empty_body">Hand the phone over for a blind rating of today without showing your scores.</string>
