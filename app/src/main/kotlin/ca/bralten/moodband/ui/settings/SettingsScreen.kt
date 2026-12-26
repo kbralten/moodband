@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Medication
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
@@ -47,6 +48,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -358,6 +360,18 @@ class SettingsViewModel(
         }
     }
 
+    fun setPassThePhoneObserverEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setPassThePhoneObserverEnabled(enabled)
+        }
+    }
+
+    fun setPassThePhoneObserverLabel(label: String) {
+        viewModelScope.launch {
+            preferencesRepository.setPassThePhoneObserverLabel(label)
+        }
+    }
+
     class Factory(
         private val preferencesRepository: UserPreferencesRepository,
         private val medicationRepository: MedicationRepository,
@@ -396,6 +410,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     healthConnectRepository: HealthConnectSleepRepository,
     onNavigateToIndicators: () -> Unit = {},
+    onNavigateToObserverIndicators: () -> Unit = {},
     onNavigateToMedications: () -> Unit,
     onNavigateToExport: () -> Unit,
     modifier: Modifier = Modifier,
@@ -411,6 +426,7 @@ fun SettingsScreen(
 
     var timePickerTargetName by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingNotificationActionName by rememberSaveable { mutableStateOf<String?>(null) }
+    var showObserverLabelDialog by rememberSaveable { mutableStateOf(false) }
 
     val deniedMessage = stringResource(R.string.settings_notif_denied)
     val openSettingsLabel = stringResource(R.string.action_open_settings)
@@ -899,6 +915,91 @@ fun SettingsScreen(
                 }
             }
 
+            // 3b. Observer Check-in (Pass-the-Phone)
+            item(key = "observer_section") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.PeopleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.settings_observer_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    stringResource(R.string.settings_observer_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = prefs.passThePhoneObserverEnabled,
+                                onCheckedChange = { viewModel.setPassThePhoneObserverEnabled(it) },
+                                modifier = Modifier.testTag("settings_observer_toggle"),
+                            )
+                        }
+                        if (prefs.passThePhoneObserverEnabled) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            HorizontalDivider()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showObserverLabelDialog = true }
+                                    .padding(vertical = 10.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.settings_observer_label_title),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Text(
+                                        text = prefs.passThePhoneObserverLabel.ifBlank {
+                                            stringResource(R.string.settings_observer_label_default)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                            }
+                            HorizontalDivider()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onNavigateToObserverIndicators)
+                                    .padding(vertical = 10.dp)
+                                    .testTag("settings_observer_indicators_row"),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.settings_observer_indicators_title),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Text(
+                                        text = if (prefs.passThePhoneIndicators.isEmpty()) {
+                                            stringResource(R.string.settings_indicators_none_enabled)
+                                        } else {
+                                            stringResource(
+                                                R.string.settings_indicators_active_count,
+                                                prefs.passThePhoneIndicators.size,
+                                                OrthogonalIndicator.entries.size,
+                                            )
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                            }
+                        }
+                    }
+                }
+            }
+
             // 4. Orthogonal Indicators, Medications & Export Navigation Rows
             item(key = "meds_and_export") {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -1042,6 +1143,42 @@ fun SettingsScreen(
                     ActiveTimePickerTarget.SLEEP_REMINDER -> viewModel.setSleepReminderTime(hour, minute)
                 }
                 timePickerTargetName = null
+            },
+        )
+    }
+
+    if (showObserverLabelDialog) {
+        var draftLabel by rememberSaveable(prefs.passThePhoneObserverLabel) {
+            mutableStateOf(prefs.passThePhoneObserverLabel)
+        }
+        AlertDialog(
+            onDismissRequest = { showObserverLabelDialog = false },
+            title = { Text(stringResource(R.string.settings_observer_label_dialog_title)) },
+            text = {
+                OutlinedTextField(
+                    value = draftLabel,
+                    onValueChange = { draftLabel = it.take(32) },
+                    label = { Text(stringResource(R.string.settings_observer_label_title)) },
+                    placeholder = { Text(stringResource(R.string.observer_default_label)) },
+                    singleLine = true,
+                    supportingText = { Text(stringResource(R.string.settings_observer_label_dialog_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.setPassThePhoneObserverLabel(draftLabel)
+                        showObserverLabelDialog = false
+                    },
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showObserverLabelDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             },
         )
     }

@@ -35,15 +35,19 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Medication
 import androidx.compose.material.icons.outlined.NightlightRound
+import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -87,7 +91,9 @@ import ca.bralten.moodband.R
 import ca.bralten.moodband.data.health.HealthConnectAvailability
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
 import ca.bralten.moodband.domain.model.SleepTrackingMode
@@ -101,6 +107,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 
 private enum class PickerKind { BASELINE, HIGH, LOW }
 
@@ -111,6 +118,7 @@ fun DailyLogScreen(
     healthConnectPermissions: Set<String>,
     onNavigateToIndicators: () -> Unit = {},
     onNavigateToMedications: () -> Unit,
+    onOpenPassThePhoneObserver: (LocalDate) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -126,6 +134,7 @@ fun DailyLogScreen(
     var editingMedKey by rememberSaveable { mutableStateOf<String?>(null) }
     var showAdditionalMedSheet by rememberSaveable { mutableStateOf(false) }
     var showSleepOverrideDialog by rememberSaveable { mutableStateOf(false) }
+    var showDeleteObserverDialog by rememberSaveable { mutableStateOf(false) }
 
     val hcPermissionLauncher = rememberLauncherForActivityResult(
         contract = PermissionController.createRequestPermissionResultContract(),
@@ -322,6 +331,45 @@ fun DailyLogScreen(
                     onManageMedications = onNavigateToMedications,
                 )
             }
+
+            if (state.hasAnyUnknownObserverIndicators) {
+                item(key = "observer_unknown_banner") {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = stringResource(R.string.observer_unknown_indicators_banner),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (state.preferences.passThePhoneObserverEnabled || state.observerEntry != null) {
+                item(key = "observer_card") {
+                    ObserverComparisonCard(
+                        selfBaselineMood = state.baselineMood,
+                        observerEntry = state.observerEntry,
+                        onHandOff = { onOpenPassThePhoneObserver(state.selectedDate) },
+                        onDelete = { showDeleteObserverDialog = true },
+                    )
+                }
+            }
         }
     }
 
@@ -457,6 +505,42 @@ fun DailyLogScreen(
                 }
             },
         )
+    }
+
+    if (showDeleteObserverDialog) {
+        val entryToDelete = state.observerEntry
+        if (entryToDelete != null) {
+            AlertDialog(
+                onDismissRequest = { showDeleteObserverDialog = false },
+                title = { Text(stringResource(R.string.observer_delete_dialog_title)) },
+                text = {
+                    Text(
+                        stringResource(
+                            R.string.observer_delete_dialog_body,
+                            entryToDelete.resolvedLabel,
+                            entryToDelete.date.toString(),
+                        ),
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showDeleteObserverDialog = false
+                            viewModel.deleteObserverEntry(entryToDelete)
+                        },
+                    ) {
+                        Text(stringResource(R.string.action_delete))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteObserverDialog = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                },
+            )
+        } else {
+            showDeleteObserverDialog = false
+        }
     }
 
     editingMedLog?.let { log ->
@@ -1405,4 +1489,212 @@ internal fun formatDose(dose: Double, unit: String): String {
         String.format(Locale.getDefault(), "%.2f", dose).trimEnd('0').trimEnd('.')
     }
     return if (unit.isBlank()) num else "$num $unit"
+}
+
+@Composable
+private fun ObserverComparisonCard(
+    selfBaselineMood: Int?,
+    observerEntry: ObserverLog?,
+    onHandOff: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val palette = LocalChartPalette.current
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("observer_comparison_card"),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.PeopleOutline,
+                    contentDescription = null,
+                    tint = palette.observerAccent,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = observerEntry?.resolvedLabel ?: stringResource(R.string.observer_card_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                if (observerEntry != null) {
+                    IconButton(onClick = onDelete) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = stringResource(R.string.observer_delete_cd),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (observerEntry == null) {
+                Text(
+                    text = stringResource(R.string.observer_card_empty_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                val moodGap = if (selfBaselineMood != null && observerEntry.baselineMood != null) {
+                    abs(selfBaselineMood - observerEntry.baselineMood)
+                } else {
+                    null
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    // Self pill
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.observer_compare_self),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = selfBaselineMood?.toString() ?: "—",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+
+                    // Observer hollow pill
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.5.dp, palette.observerAccent),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+                        ) {
+                            Text(
+                                text = observerEntry.resolvedLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.observerAccent,
+                            )
+                            Text(
+                                text = observerEntry.baselineMood?.toString() ?: "—",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.observerAccent,
+                            )
+                        }
+                    }
+                }
+
+                if (moodGap != null && moodGap >= 10) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.observer_gap_badge, moodGap),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+
+                if (observerEntry.transientHigh != null || observerEntry.transientLow != null) {
+                    Text(
+                        text = buildString {
+                            append(stringResource(R.string.observer_swings_prefix))
+                            append(" ")
+                            append(observerEntry.transientLow?.let { "↓$it" } ?: "—")
+                            append("  ")
+                            append(observerEntry.transientHigh?.let { "↑$it" } ?: "—")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.observerAccent,
+                    )
+                }
+
+                val upSummary = OrthogonalIndicator.formatDaySummary(
+                    observerEntry.indicatorScores,
+                    IndicatorPolarity.UPWARD,
+                )
+                val downSummary = OrthogonalIndicator.formatDaySummary(
+                    observerEntry.indicatorScores,
+                    IndicatorPolarity.DOWNWARD,
+                )
+                if (upSummary.isNotBlank()) {
+                    Text(
+                        text = "↑ $upSummary",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (downSummary.isNotBlank()) {
+                    Text(
+                        text = "↓ $downSummary",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (observerEntry.unknownIndicatorScores.isNotEmpty()) {
+                    Text(
+                        text = stringResource(
+                            R.string.observer_unrecognized_indicators_count,
+                            observerEntry.unknownIndicatorScores.size,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (observerEntry.note.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "\"${observerEntry.note}\"",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                }
+            }
+
+            FilledTonalButton(
+                onClick = onHandOff,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("hand_off_to_observer_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.PeopleOutline,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (observerEntry == null) {
+                        stringResource(R.string.observer_hand_off_btn)
+                    } else {
+                        stringResource(R.string.observer_hand_off_update_btn)
+                    },
+                )
+            }
+        }
+    }
 }

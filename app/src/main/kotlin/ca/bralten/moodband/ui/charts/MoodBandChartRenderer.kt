@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -23,6 +24,8 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withTranslation
 import ca.bralten.moodband.domain.model.ChartDayPoint
 import ca.bralten.moodband.domain.model.IndicatorPolarity
+import ca.bralten.moodband.domain.model.IndicatorRowMode
+import ca.bralten.moodband.domain.model.IndicatorTrackRow
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.mood.FieveDunnerScale
 import ca.bralten.moodband.ui.theme.ChartPalette
@@ -30,6 +33,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -88,6 +92,7 @@ fun DrawScope.drawMoodBandChart(
     palette: ChartPalette,
     selectedIndex: Int? = null,
     showDateLabels: Boolean = true,
+    showObserver: Boolean = true,
     leftPadDp: Float = DEFAULT_CHART_LEFT_PAD_DP,
 ) {
     if (palette.background != Color.Transparent) {
@@ -254,6 +259,113 @@ fun DrawScope.drawMoodBandChart(
             radius = dotRadius * 0.45f,
             center = Offset(x, yBase),
         )
+    }
+
+    // Observer overlay: gap connectors (>=10 pts), faint dashed trend line, offset dashed whiskers, hollow rings
+    if (showObserver) {
+        val observerIndices = points.indices.filter { points[it].observerBaselineMood != null }
+        if (observerIndices.isNotEmpty()) {
+            // Vertical gap connectors where Self and Observer diverge by >= 10
+            val gapDash = PathEffect.dashPathEffect(floatArrayOf(3f * density, 2.5f * density))
+            for (idx in observerIndices) {
+                val pt = points[idx]
+                val selfBase = pt.baselineMood ?: continue
+                val obsBase = pt.observerBaselineMood ?: continue
+                if (abs(selfBase - obsBase) >= 10) {
+                    val x = xForNormalized(normalizedXs[idx], metrics)
+                    drawLine(
+                        color = palette.observerGapConnector,
+                        start = Offset(x, yForScore(selfBase)),
+                        end = Offset(x, yForScore(obsBase)),
+                        strokeWidth = 1.4f * density,
+                        pathEffect = gapDash,
+                    )
+                }
+            }
+
+            // Faint dashed Observer trend line
+            if (observerIndices.size >= 2) {
+                val trendDash = PathEffect.dashPathEffect(floatArrayOf(5f * density, 4f * density))
+                for (i in 0 until observerIndices.lastIndex) {
+                    val idxA = observerIndices[i]
+                    val idxB = observerIndices[i + 1]
+                    drawLine(
+                        color = palette.observerLine,
+                        start = Offset(xForNormalized(normalizedXs[idxA], metrics), yForScore(points[idxA].observerBaselineMood!!)),
+                        end = Offset(xForNormalized(normalizedXs[idxB], metrics), yForScore(points[idxB].observerBaselineMood!!)),
+                        strokeWidth = 1.5f * density,
+                        cap = StrokeCap.Round,
+                        pathEffect = trendDash,
+                    )
+                }
+            }
+
+            val obsWhiskerDash = PathEffect.dashPathEffect(floatArrayOf(3.5f * density, 2.5f * density))
+            val obsCapHalf = (4f * density).coerceAtMost(max(minSlotWidth * 0.25f, 1.5f * density))
+            val ringCenterFill = if (palette.background == Color.Transparent) Color.White else palette.background
+            for (idx in observerIndices) {
+                val pt = points[idx]
+                val obsBase = pt.observerBaselineMood ?: continue
+                val xCenter = xForNormalized(normalizedXs[idx], metrics)
+                val xWhisker = if (pt.baselineMood != null) {
+                    (xCenter + 3.5f * density).coerceAtMost(metrics.right)
+                } else {
+                    xCenter
+                }
+                val yObs = yForScore(obsBase)
+
+                if (pt.observerTransientHigh != null) {
+                    val yHigh = yForScore(pt.observerTransientHigh)
+                    drawLine(
+                        color = palette.observerAccent,
+                        start = Offset(xWhisker, yObs),
+                        end = Offset(xWhisker, yHigh),
+                        strokeWidth = 1.6f * density,
+                        cap = StrokeCap.Round,
+                        pathEffect = obsWhiskerDash,
+                    )
+                    drawLine(
+                        color = palette.observerAccent,
+                        start = Offset(xWhisker - obsCapHalf, yHigh),
+                        end = Offset(xWhisker + obsCapHalf, yHigh),
+                        strokeWidth = 1.6f * density,
+                        cap = StrokeCap.Round,
+                    )
+                }
+                if (pt.observerTransientLow != null) {
+                    val yLow = yForScore(pt.observerTransientLow)
+                    drawLine(
+                        color = palette.observerAccent,
+                        start = Offset(xWhisker, yObs),
+                        end = Offset(xWhisker, yLow),
+                        strokeWidth = 1.6f * density,
+                        cap = StrokeCap.Round,
+                        pathEffect = obsWhiskerDash,
+                    )
+                    drawLine(
+                        color = palette.observerAccent,
+                        start = Offset(xWhisker - obsCapHalf, yLow),
+                        end = Offset(xWhisker + obsCapHalf, yLow),
+                        strokeWidth = 1.6f * density,
+                        cap = StrokeCap.Round,
+                    )
+                }
+
+                val isSelected = idx == selectedIndex
+                val ringRadius = if (isSelected) 5.4f * density else 3.8f * density
+                drawCircle(
+                    color = ringCenterFill,
+                    radius = ringRadius,
+                    center = Offset(xCenter, yObs),
+                )
+                drawCircle(
+                    color = palette.observerAccent,
+                    radius = ringRadius,
+                    center = Offset(xCenter, yObs),
+                    style = Stroke(width = 2.0f * density),
+                )
+            }
+        }
     }
 
     // X-axis date ticks
@@ -556,7 +668,27 @@ fun DrawScope.drawIndicatorHeatmapTrack(
     showDateLabels: Boolean = false,
     leftPadDp: Float = HEATMAP_CHART_LEFT_PAD_DP,
 ) {
-    if (indicators.isEmpty()) return
+    drawIndicatorHeatmapTrackRows(
+        points = points,
+        rows = indicators.map { IndicatorTrackRow(it, IndicatorRowMode.PRIMARY_ONLY) },
+        palette = palette,
+        selectedIndex = selectedIndex,
+        showDateLabels = showDateLabels,
+        showObserver = false,
+        leftPadDp = leftPadDp,
+    )
+}
+
+fun DrawScope.drawIndicatorHeatmapTrackRows(
+    points: List<ChartDayPoint>,
+    rows: List<IndicatorTrackRow>,
+    palette: ChartPalette,
+    selectedIndex: Int? = null,
+    showDateLabels: Boolean = false,
+    showObserver: Boolean = true,
+    leftPadDp: Float = HEATMAP_CHART_LEFT_PAD_DP,
+) {
+    if (rows.isEmpty()) return
     if (palette.background != Color.Transparent) {
         drawRect(color = palette.background)
     }
@@ -572,8 +704,8 @@ fun DrawScope.drawIndicatorHeatmapTrack(
         bottom = size.height - bottomPad,
     )
 
-    val rowHeight = metrics.height / indicators.size.toFloat()
-    val tileHeight = (rowHeight * 0.72f).coerceIn(5f * density, 13f * density)
+    val rowHeight = metrics.height / rows.size.toFloat()
+    val tileHeight = (rowHeight * 0.76f).coerceIn(6f * density, 14.5f * density)
     val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = palette.axisText.toArgb()
         textSize = (8.5f * density).coerceAtMost((rowHeight * 0.68f).coerceAtLeast(6.5f * density))
@@ -598,10 +730,28 @@ fun DrawScope.drawIndicatorHeatmapTrack(
         )
     }
 
-    indicators.forEachIndexed { rowIdx, indicator ->
+    fun observerTileColor(severity: Int): Color = when {
+        severity <= 0 -> palette.heatmapLevel0
+        severity == 1 -> palette.observerAccent.copy(alpha = 0.28f)
+        severity == 2 -> palette.observerAccent.copy(alpha = 0.58f)
+        else -> palette.observerAccent.copy(alpha = 0.90f)
+    }
+
+    rows.forEachIndexed { rowIdx, row ->
+        val indicator = row.indicator
+        val effectiveMode = if (!showObserver && row.mode == IndicatorRowMode.BOTH) {
+            IndicatorRowMode.PRIMARY_ONLY
+        } else {
+            row.mode
+        }
         val rowCenterY = metrics.top + (rowIdx + 0.5f) * rowHeight
+        val labelText = if (effectiveMode == IndicatorRowMode.OBSERVER_ONLY) {
+            "${indicator.shortLabel} (Obs)"
+        } else {
+            indicator.shortLabel
+        }
         drawContext.canvas.nativeCanvas.drawText(
-            indicator.shortLabel,
+            labelText,
             metrics.left - 6f * density,
             rowCenterY + labelPaint.textSize * 0.35f,
             labelPaint,
@@ -615,17 +765,90 @@ fun DrawScope.drawIndicatorHeatmapTrack(
         )
 
         for (idx in points.indices) {
+            val pt = points[idx]
             val x = xForNormalized(normalizedXs[idx], metrics)
-            val severity = (points[idx].indicatorScores[indicator] ?: 0).coerceIn(
+            val selfSeverity = (pt.indicatorScores[indicator] ?: 0).coerceIn(
                 OrthogonalIndicator.MIN_SEVERITY,
                 OrthogonalIndicator.MAX_SEVERITY,
             )
-            drawRoundRect(
-                color = palette.heatmapColor(severity, indicator.polarity),
-                topLeft = Offset(x - tileWidth / 2f, rowCenterY - tileHeight / 2f),
-                size = Size(tileWidth, tileHeight),
-                cornerRadius = CornerRadius(2f * density, 2f * density),
+            val obsSeverity = (pt.observerIndicatorScores[indicator] ?: 0).coerceIn(
+                OrthogonalIndicator.MIN_SEVERITY,
+                OrthogonalIndicator.MAX_SEVERITY,
             )
+
+            when (effectiveMode) {
+                IndicatorRowMode.PRIMARY_ONLY -> {
+                    drawRoundRect(
+                        color = palette.heatmapColor(selfSeverity, indicator.polarity),
+                        topLeft = Offset(x - tileWidth / 2f, rowCenterY - tileHeight / 2f),
+                        size = Size(tileWidth, tileHeight),
+                        cornerRadius = CornerRadius(2f * density, 2f * density),
+                    )
+                }
+                IndicatorRowMode.OBSERVER_ONLY -> {
+                    val topLeft = Offset(x - tileWidth / 2f, rowCenterY - tileHeight / 2f)
+                    val tileSize = Size(tileWidth, tileHeight)
+                    drawRoundRect(
+                        color = observerTileColor(obsSeverity),
+                        topLeft = topLeft,
+                        size = tileSize,
+                        cornerRadius = CornerRadius(2f * density, 2f * density),
+                    )
+                    if (obsSeverity >= 1) {
+                        drawRoundRect(
+                            color = palette.observerAccent,
+                            topLeft = topLeft,
+                            size = tileSize,
+                            cornerRadius = CornerRadius(2f * density, 2f * density),
+                            style = Stroke(width = 0.9f * density),
+                        )
+                    }
+                }
+                IndicatorRowMode.BOTH -> {
+                    val gap = 1.2f * density
+                    val halfHeight = ((tileHeight - gap) / 2f).coerceAtLeast(2f * density)
+                    val topY = rowCenterY - tileHeight / 2f
+                    val botY = topY + halfHeight + gap
+                    val leftX = x - tileWidth / 2f
+
+                    // Top half: Primary
+                    drawRoundRect(
+                        color = palette.heatmapColor(selfSeverity, indicator.polarity),
+                        topLeft = Offset(leftX, topY),
+                        size = Size(tileWidth, halfHeight),
+                        cornerRadius = CornerRadius(1.5f * density, 1.5f * density),
+                    )
+
+                    // Bottom half: Observer
+                    val obsBg = if (pt.hasObserverData) observerTileColor(obsSeverity) else palette.gridLine.copy(alpha = 0.25f)
+                    drawRoundRect(
+                        color = obsBg,
+                        topLeft = Offset(leftX, botY),
+                        size = Size(tileWidth, halfHeight),
+                        cornerRadius = CornerRadius(1.5f * density, 1.5f * density),
+                    )
+                    if (pt.hasObserverData && obsSeverity >= 1) {
+                        drawRoundRect(
+                            color = palette.observerAccent,
+                            topLeft = Offset(leftX, botY),
+                            size = Size(tileWidth, halfHeight),
+                            cornerRadius = CornerRadius(1.5f * density, 1.5f * density),
+                            style = Stroke(width = 0.8f * density),
+                        )
+                    }
+
+                    // Divergence highlight border when severity differs by >= 2
+                    if (pt.hasObserverData && abs(selfSeverity - obsSeverity) >= 2) {
+                        drawRoundRect(
+                            color = palette.observerDivergenceStroke,
+                            topLeft = Offset(leftX - 0.6f * density, topY - 0.6f * density),
+                            size = Size(tileWidth + 1.2f * density, tileHeight + 1.2f * density),
+                            cornerRadius = CornerRadius(2.2f * density, 2.2f * density),
+                            style = Stroke(width = 1.2f * density),
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -678,6 +901,8 @@ fun renderMoodbandChartsBitmap(
     points: List<ChartDayPoint>,
     includeSleep: Boolean,
     indicators: List<OrthogonalIndicator> = emptyList(),
+    indicatorRows: List<IndicatorTrackRow>? = null,
+    showObserver: Boolean = true,
     palette: ChartPalette = ChartPalette.print(),
 ): Bitmap {
     val safeWidth = widthPx.coerceAtLeast(1)
@@ -690,10 +915,14 @@ fun renderMoodbandChartsBitmap(
     val drawScope = CanvasDrawScope()
     val density = Density(density = densityScale, fontScale = 1f)
 
-    val upwardIndicators = indicators.filter { it.polarity == IndicatorPolarity.UPWARD }
-    val downwardIndicators = indicators.filter { it.polarity == IndicatorPolarity.DOWNWARD }
-    val hasIndicators = indicators.isNotEmpty()
+    val effectiveRows = (indicatorRows ?: indicators.map { IndicatorTrackRow(it, IndicatorRowMode.PRIMARY_ONLY) })
+        .filter { showObserver || it.mode != IndicatorRowMode.OBSERVER_ONLY }
+    val upwardRows = effectiveRows.filter { it.indicator.polarity == IndicatorPolarity.UPWARD }
+    val downwardRows = effectiveRows.filter { it.indicator.polarity == IndicatorPolarity.DOWNWARD }
+    val hasIndicators = effectiveRows.isNotEmpty()
     val hasAnyMeds = points.any { it.scheduledTotal > 0 || it.prnDoseEvents > 0 }
+    val hasSplitRows = showObserver && effectiveRows.any { it.mode == IndicatorRowMode.BOTH }
+    val rowUnitPt = if (hasSplitRows) 16f else 14f
     val leftPadDp = if (hasIndicators) HEATMAP_CHART_LEFT_PAD_DP else DEFAULT_CHART_LEFT_PAD_DP
 
     val totalHeight = safeHeight.toFloat()
@@ -718,13 +947,13 @@ fun renderMoodbandChartsBitmap(
         sleepHeight = totalHeight * sleepFraction
         medHeight = totalHeight * medFraction
     } else {
-        val desiredUpward = if (upwardIndicators.isNotEmpty()) {
-            (upwardIndicators.size * 14f + 8f) * densityScale
+        val desiredUpward = if (upwardRows.isNotEmpty()) {
+            (upwardRows.size * rowUnitPt + 8f) * densityScale
         } else {
             0f
         }
-        val desiredDownward = if (downwardIndicators.isNotEmpty()) {
-            (downwardIndicators.size * 14f + if (!includeSleep) 20f else 8f) * densityScale
+        val desiredDownward = if (downwardRows.isNotEmpty()) {
+            (downwardRows.size * rowUnitPt + if (!includeSleep) 20f else 8f) * densityScale
         } else {
             0f
         }
@@ -751,19 +980,20 @@ fun renderMoodbandChartsBitmap(
     }
 
     var currentTop = 0f
-    if (upwardIndicators.isNotEmpty() && upwardHeight > 1f) {
+    if (upwardRows.isNotEmpty() && upwardHeight > 1f) {
         drawScope.draw(
             density = density,
             layoutDirection = LayoutDirection.Ltr,
             canvas = composeCanvas,
             size = Size(safeWidth.toFloat(), upwardHeight),
         ) {
-            drawIndicatorHeatmapTrack(
+            drawIndicatorHeatmapTrackRows(
                 points = points,
-                indicators = upwardIndicators,
+                rows = upwardRows,
                 palette = palette,
                 selectedIndex = null,
                 showDateLabels = false,
+                showObserver = showObserver,
                 leftPadDp = leftPadDp,
             )
         }
@@ -781,14 +1011,15 @@ fun renderMoodbandChartsBitmap(
                 points = points,
                 palette = palette,
                 selectedIndex = null,
-                showDateLabels = !includeSleep && downwardIndicators.isEmpty(),
+                showDateLabels = !includeSleep && downwardRows.isEmpty(),
+                showObserver = showObserver,
                 leftPadDp = leftPadDp,
             )
         }
     }
     currentTop += moodHeight
 
-    if (downwardIndicators.isNotEmpty() && downwardHeight > 1f) {
+    if (downwardRows.isNotEmpty() && downwardHeight > 1f) {
         androidCanvas.withTranslation(y = currentTop) {
             drawScope.draw(
                 density = density,
@@ -796,12 +1027,13 @@ fun renderMoodbandChartsBitmap(
                 canvas = composeCanvas,
                 size = Size(safeWidth.toFloat(), downwardHeight),
             ) {
-                drawIndicatorHeatmapTrack(
+                drawIndicatorHeatmapTrackRows(
                     points = points,
-                    indicators = downwardIndicators,
+                    rows = downwardRows,
                     palette = palette,
                     selectedIndex = null,
                     showDateLabels = !includeSleep,
+                    showObserver = showObserver,
                     leftPadDp = leftPadDp,
                 )
             }

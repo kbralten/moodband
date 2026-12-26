@@ -9,10 +9,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import ca.bralten.moodband.data.repository.MedicationRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
+import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
 import java.time.Clock
@@ -260,7 +262,11 @@ class MoodbandDatabaseTest {
             helper.writableDatabase.close()
 
             val migratedDb = Room.databaseBuilder(context, MoodbandDatabase::class.java, dbName)
-                .addMigrations(MoodbandDatabase.MIGRATION_1_2, MoodbandDatabase.MIGRATION_2_3)
+                .addMigrations(
+                    MoodbandDatabase.MIGRATION_1_2,
+                    MoodbandDatabase.MIGRATION_2_3,
+                    MoodbandDatabase.MIGRATION_3_4,
+                )
                 .allowMainThreadQueries()
                 .build()
             try {
@@ -336,7 +342,11 @@ class MoodbandDatabaseTest {
             helper.writableDatabase.close()
 
             val migratedDb = Room.databaseBuilder(context, MoodbandDatabase::class.java, dbName)
-                .addMigrations(MoodbandDatabase.MIGRATION_1_2, MoodbandDatabase.MIGRATION_2_3)
+                .addMigrations(
+                    MoodbandDatabase.MIGRATION_1_2,
+                    MoodbandDatabase.MIGRATION_2_3,
+                    MoodbandDatabase.MIGRATION_3_4,
+                )
                 .allowMainThreadQueries()
                 .build()
             try {
@@ -406,5 +416,132 @@ class MoodbandDatabaseTest {
         assertNull(manualLoaded.sleepRemMinutes)
         assertNull(manualLoaded.sleepLightMinutes)
         assertNull(manualLoaded.sleepDeepMinutes)
+    }
+
+    @Test
+    fun migration3To4PreservesExistingDataAndSupportsObserverEntries() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_3_4_test_${System.nanoTime()}.db"
+        try {
+            val helper = FrameworkSQLiteOpenHelperFactory().create(
+                SupportSQLiteOpenHelper.Configuration.builder(context)
+                    .name(dbName)
+                    .callback(
+                        object : SupportSQLiteOpenHelper.Callback(3) {
+                            override fun onCreate(db: SupportSQLiteDatabase) {
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_entries` (`date` TEXT NOT NULL, `baselineMood` INTEGER, `transientHigh` INTEGER, `transientLow` INTEGER, `dailyNote` TEXT NOT NULL, `sleepMinutes` INTEGER, `sleepSource` TEXT NOT NULL, `sleepNote` TEXT NOT NULL, `sleepRemMinutes` INTEGER, `sleepLightMinutes` INTEGER, `sleepDeepMinutes` INTEGER, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`date`))",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `medication_masters` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `unit` TEXT NOT NULL, `isScheduled` INTEGER NOT NULL, `scheduledDefaultDose` REAL, `scheduledDefaultNote` TEXT NOT NULL, `isPrn` INTEGER NOT NULL, `prnSingleDose` REAL, `sortOrder` INTEGER NOT NULL, `isArchived` INTEGER NOT NULL)",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_medication_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `entryDate` TEXT NOT NULL, `masterMedicationId` INTEGER, `medicationNameSnapshot` TEXT NOT NULL, `unitSnapshot` TEXT NOT NULL, `doseType` TEXT NOT NULL, `taken` INTEGER NOT NULL, `totalDose` REAL NOT NULL, `prnDoseCount` INTEGER NOT NULL, `timingNote` TEXT NOT NULL, FOREIGN KEY(`entryDate`) REFERENCES `daily_entries`(`date`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_daily_medication_logs_entryDate` ON `daily_medication_logs` (`entryDate`)",
+                                )
+                                db.execSQL(
+                                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_daily_medication_logs_entryDate_masterMedicationId_doseType` ON `daily_medication_logs` (`entryDate`, `masterMedicationId`, `doseType`)",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_indicator_logs` (`entryDate` TEXT NOT NULL, `indicatorId` TEXT NOT NULL, `severity` INTEGER NOT NULL, PRIMARY KEY(`entryDate`, `indicatorId`), FOREIGN KEY(`entryDate`) REFERENCES `daily_entries`(`date`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_daily_indicator_logs_entryDate` ON `daily_indicator_logs` (`entryDate`)",
+                                )
+                                db.execSQL(
+                                    "INSERT INTO `daily_entries` VALUES ('2026-12-20', 52, NULL, NULL, 'Before v4 migration', 440, 'HEALTH_CONNECT', '', 90, 250, 100, 1000, 1000)",
+                                )
+                            }
+
+                            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                        },
+                    )
+                    .build(),
+            )
+            helper.writableDatabase.close()
+
+            val migratedDb = Room.databaseBuilder(context, MoodbandDatabase::class.java, dbName)
+                .addMigrations(
+                    MoodbandDatabase.MIGRATION_1_2,
+                    MoodbandDatabase.MIGRATION_2_3,
+                    MoodbandDatabase.MIGRATION_3_4,
+                )
+                .allowMainThreadQueries()
+                .build()
+            try {
+                val migratedMoodRepo = MoodLogRepository(migratedDb.dailyLogDao(), fixedClock)
+                val migratedObsRepo = ObserverLogRepository(migratedDb.observerLogDao(), fixedClock)
+
+                val existing = migratedMoodRepo.getLogForDate(LocalDate.of(2026, 12, 20))!!
+                assertEquals(52, existing.baselineMood)
+                assertEquals(90, existing.sleepRemMinutes)
+
+                val subjectId = "subj-uuid-1"
+                val obsPassId = "obs-pass-uuid"
+                val obsStandaloneId = "obs-standalone-uuid"
+                // Observer-only date (no row in daily_entries)
+                val obsOnlyDate = LocalDate.of(2026, 12, 21)
+
+                migratedObsRepo.saveObserverLog(
+                    ObserverLog(
+                        date = obsOnlyDate,
+                        subjectId = subjectId,
+                        observerId = obsPassId,
+                        observerLabel = "Partner",
+                        baselineMood = 66,
+                        transientHigh = 74,
+                        transientLow = null,
+                        note = "Fast talking at dinner",
+                        indicatorScores = mapOf(OrthogonalIndicator.PRESSURED_SPEECH to 2),
+                        unknownIndicatorScores = mapOf("future_indicator_v9" to 3),
+                    ),
+                    isLocalPassThePhone = true,
+                )
+                migratedObsRepo.saveObserverLog(
+                    ObserverLog(
+                        date = obsOnlyDate,
+                        subjectId = subjectId,
+                        observerId = obsStandaloneId,
+                        observerLabel = "Alex",
+                        baselineMood = 62,
+                        transientHigh = null,
+                        transientLow = null,
+                        note = "Separate observer record",
+                        indicatorScores = mapOf(OrthogonalIndicator.IRRITABILITY to 1),
+                    ),
+                    isLocalPassThePhone = false,
+                )
+
+                val allForDay = migratedObsRepo.observeLogsForSubjectOnDate(subjectId, obsOnlyDate).first()
+                assertEquals(2, allForDay.size)
+
+                val passLoaded = migratedObsRepo.getLog(obsOnlyDate, subjectId, obsPassId)!!
+                assertEquals(66, passLoaded.baselineMood)
+                assertEquals(mapOf(OrthogonalIndicator.PRESSURED_SPEECH to 2), passLoaded.indicatorScores)
+                assertEquals(mapOf("future_indicator_v9" to 3), passLoaded.unknownIndicatorScores)
+                assertEquals(true, migratedObsRepo.observeHasUnknownIndicators(subjectId).first())
+
+                // Deleting pass-the-phone entry cascades its indicator rows without affecting standalone entry
+                migratedObsRepo.deleteObserverLog(obsOnlyDate, subjectId, obsPassId)
+                assertNull(migratedObsRepo.getLog(obsOnlyDate, subjectId, obsPassId))
+                assertNotNull(migratedObsRepo.getLog(obsOnlyDate, subjectId, obsStandaloneId))
+                assertEquals(false, migratedObsRepo.observeHasUnknownIndicators(subjectId).first())
+
+                val cursor = migratedDb.openHelper.readableDatabase.query(
+                    "SELECT COUNT(*) FROM observer_indicator_logs WHERE observerId = ?",
+                    arrayOf(obsPassId),
+                )
+                cursor.use {
+                    it.moveToFirst()
+                    assertEquals(0, it.getInt(0))
+                }
+            } finally {
+                migratedDb.close()
+            }
+        } finally {
+            context.deleteDatabase(dbName)
+        }
     }
 }

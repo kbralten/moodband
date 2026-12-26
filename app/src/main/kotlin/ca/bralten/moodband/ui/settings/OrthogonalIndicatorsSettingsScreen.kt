@@ -63,27 +63,43 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+enum class IndicatorSettingsTarget {
+    PRIMARY,
+    PASS_THE_PHONE_OBSERVER,
+}
+
 class OrthogonalIndicatorsSettingsViewModel(
     private val preferencesRepository: UserPreferencesRepository,
+    private val target: IndicatorSettingsTarget = IndicatorSettingsTarget.PRIMARY,
 ) : ViewModel() {
 
     val enabledIndicators: StateFlow<Set<OrthogonalIndicator>> =
         preferencesRepository.preferences
-            .map { it.enabledIndicators }
+            .map { prefs ->
+                when (target) {
+                    IndicatorSettingsTarget.PRIMARY -> prefs.enabledIndicators
+                    IndicatorSettingsTarget.PASS_THE_PHONE_OBSERVER -> prefs.passThePhoneIndicators
+                }
+            }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     fun setIndicatorEnabled(indicator: OrthogonalIndicator, enabled: Boolean) {
         viewModelScope.launch {
-            preferencesRepository.setIndicatorEnabled(indicator, enabled)
+            when (target) {
+                IndicatorSettingsTarget.PRIMARY -> preferencesRepository.setIndicatorEnabled(indicator, enabled)
+                IndicatorSettingsTarget.PASS_THE_PHONE_OBSERVER ->
+                    preferencesRepository.setPassThePhoneIndicatorEnabled(indicator, enabled)
+            }
         }
     }
 
     class Factory(
         private val preferencesRepository: UserPreferencesRepository,
+        private val target: IndicatorSettingsTarget = IndicatorSettingsTarget.PRIMARY,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return OrthogonalIndicatorsSettingsViewModel(preferencesRepository) as T
+            return OrthogonalIndicatorsSettingsViewModel(preferencesRepository, target) as T
         }
     }
 }
@@ -96,6 +112,7 @@ fun OrthogonalIndicatorsSettingsScreen(
     viewModel: OrthogonalIndicatorsSettingsViewModel,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    target: IndicatorSettingsTarget = IndicatorSettingsTarget.PRIMARY,
 ) {
     val enabledIndicators by viewModel.enabledIndicators.collectAsStateWithLifecycle()
     var polarityFilterName by rememberSaveable { mutableStateOf(PolarityFilter.ALL.name) }
@@ -111,7 +128,17 @@ fun OrthogonalIndicatorsSettingsScreen(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.indicators_settings_title)) },
+                title = {
+                    Text(
+                        stringResource(
+                            if (target == IndicatorSettingsTarget.PASS_THE_PHONE_OBSERVER) {
+                                R.string.observer_indicators_settings_title
+                            } else {
+                                R.string.indicators_settings_title
+                            },
+                        ),
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(
@@ -158,7 +185,13 @@ fun OrthogonalIndicatorsSettingsScreen(
                             )
                         }
                         Text(
-                            text = stringResource(R.string.indicators_intro_body),
+                            text = stringResource(
+                                if (target == IndicatorSettingsTarget.PASS_THE_PHONE_OBSERVER) {
+                                    R.string.observer_indicators_intro_body
+                                } else {
+                                    R.string.indicators_intro_body
+                                },
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

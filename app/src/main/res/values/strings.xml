@@ -20,6 +20,9 @@
     <string name="action_close">Close</string>
     <string name="action_manage">Manage</string>
     <string name="action_select">Select</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_done">Done</string>
     <string name="action_save_and_leave">Save &amp; Leave</string>
     <string name="action_save_and_switch">Save &amp; Switch</string>
     <string name="action_open_settings">Open Settings</string>
@@ -232,4 +235,54 @@
     <string name="export_generate_share">Generate &amp; Share PDF</string>
     <string name="export_generating_csv">Generating CSV…</string>
     <string name="export_generate_share_csv">Generate &amp; Share CSV</string>
+    <string name="export_include_observer_title">Include Observer Data</string>
+    <string name="export_include_observer_desc">Overlay %1$d observer day(s) in charts, summary, notes, and Observer-only rows.</string>
+    <string name="export_preview_count_with_observer">%1$d day(s) included (%2$d with observer rating)</string>
+
+    <!-- Observer Check-in (Pass-the-Phone) -->
+    <string name="observer_default_label">Observer</string>
+    <string name="settings_observer_title">Include Observer Check-in</string>
+    <string name="settings_observer_desc">Enable Pass-the-Phone blind ratings from a partner or trusted observer.</string>
+    <string name="settings_observer_label_title">Observer Display Label</string>
+    <string name="settings_observer_label_default">Observer (default)</string>
+    <string name="settings_observer_label_dialog_title">Observer Display Label</string>
+    <string name="settings_observer_label_dialog_hint">Leave blank to use \"Observer\".</string>
+    <string name="settings_observer_indicators_title">Observer Orthogonal Indicators</string>
+    <string name="observer_indicators_settings_title">Observer Indicators</string>
+    <string name="observer_indicators_intro_body">Choose which externally observable indicators appear on the Pass-the-Phone Observer check-in screen.</string>
+
+    <string name="observer_card_title">Observer Check-in</string>
+    <string name="observer_card_empty_body">Hand the phone over for a blind rating of today without showing your scores.</string>
+    <string name="observer_hand_off_btn">Hand Off to Observer</string>
+    <string name="observer_hand_off_update_btn">Hand Off to Observer (Update)</string>
+    <string name="observer_compare_self">Self (Primary)</string>
+    <string name="observer_gap_badge">Δ %1$d pts gap</string>
+    <string name="observer_swings_prefix">Swings:</string>
+    <string name="observer_delete_cd">Delete observer rating</string>
+    <string name="observer_delete_dialog_title">Delete observer rating?</string>
+    <string name="observer_delete_dialog_body">Remove %1$s\'s rating for %2$s?</string>
+    <string name="observer_unknown_indicators_banner">Some observer ratings include indicators from a newer version of Moodband. Update the app to view them.</string>
+    <string name="observer_unrecognized_indicators_count">%1$d unrecognized indicator(s) — update app to view</string>
+
+    <string name="observer_checkin_title">Observer Check-in</string>
+    <string name="observer_blind_banner_title">Blind Entry Mode</string>
+    <string name="observer_blind_banner_body">The Primary user\'s ratings, sleep, medications, and notes for this day are hidden.</string>
+    <string name="observer_mood_title">Observed Mood</string>
+    <string name="observer_mood_hint">Optional — rate the overall day from your perspective, or leave blank to log only indicators or a note.</string>
+    <string name="observer_baseline_label">Observed Baseline</string>
+    <string name="observer_transients_toggle">Add intraday swings (optional)</string>
+    <string name="observer_note_label">Observer Note (Optional)</string>
+    <string name="observer_note_placeholder">Observations, mood shifts, or context…</string>
+    <string name="observer_save_rating">Save Observer Rating</string>
+    <string name="observer_discard_body">Discard this observer rating without saving?</string>
+    <string name="observer_saved_confirmation_title">Observer rating saved for %1$s</string>
+    <string name="observer_saved_confirmation_body">Hand the phone back and tap Done to view both ratings side-by-side.</string>
+
+    <string name="insights_show_observer_chip">Show Observer</string>
+    <string name="insights_observer_card_title">Self vs. Observer Comparison</string>
+    <string name="insights_observer_days_headline">%1$d day(s) with observer ratings</string>
+    <string name="insights_observer_mean_mood">Mean Observer Mood</string>
+    <string name="insights_observer_mean_diff">Mean Diff (Self − Obs)</string>
+    <string name="insights_observer_mood_gaps">Mood gaps ≥10: %1$dd</string>
+    <string name="insights_observer_ind_gaps">Indicator gaps ≥2: %1$dd</string>
 </resources>

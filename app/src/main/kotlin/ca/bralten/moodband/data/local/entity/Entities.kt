@@ -104,3 +104,59 @@ data class DailyEntryWithMedications(
     )
     val indicatorLogs: List<DailyIndicatorLogEntity> = emptyList(),
 )
+
+@Entity(tableName = "observer_profiles")
+data class ObserverProfileEntity(
+    @PrimaryKey
+    val observerId: String,
+    val displayLabel: String,
+    val isLocalPassThePhone: Boolean,
+    val updatedAtEpochMillis: Long,
+)
+
+@Entity(
+    tableName = "observer_entries",
+    primaryKeys = ["logDate", "subjectId", "observerId"],
+    indices = [
+        Index(value = ["subjectId", "logDate"]),
+        Index(value = ["observerId", "logDate"]),
+        Index(value = ["logDate"]),
+    ],
+)
+data class ObserverEntryEntity(
+    val logDate: String,
+    val subjectId: String,
+    val observerId: String,
+    val baselineMood: Int?,
+    val transientHigh: Int?,
+    val transientLow: Int?,
+    val note: String,
+    val observerLabelSnapshot: String,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
+@Entity(
+    tableName = "observer_indicator_logs",
+    primaryKeys = ["logDate", "subjectId", "observerId", "indicatorId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = ObserverEntryEntity::class,
+            parentColumns = ["logDate", "subjectId", "observerId"],
+            childColumns = ["logDate", "subjectId", "observerId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["logDate", "subjectId", "observerId"]),
+        Index(value = ["isUnknownIndicator"]),
+    ],
+)
+data class ObserverIndicatorLogEntity(
+    val logDate: String,
+    val subjectId: String,
+    val observerId: String,
+    val indicatorId: String,
+    val severity: Int,
+    val isUnknownIndicator: Boolean,
+)

@@ -2,15 +2,20 @@ package ca.bralten.moodband.data.repository
 
 import ca.bralten.moodband.data.local.dao.DailyLogDao
 import ca.bralten.moodband.data.local.dao.MedicationMasterDao
+import ca.bralten.moodband.data.local.dao.ObserverLogDao
 import ca.bralten.moodband.data.local.entity.DailyEntryEntity
 import ca.bralten.moodband.data.local.entity.DailyEntryWithMedications
 import ca.bralten.moodband.data.local.entity.DailyIndicatorLogEntity
 import ca.bralten.moodband.data.local.entity.DailyMedicationLogEntity
 import ca.bralten.moodband.data.local.entity.MedicationMasterEntity
+import ca.bralten.moodband.data.local.entity.ObserverEntryEntity
+import ca.bralten.moodband.data.local.entity.ObserverIndicatorLogEntity
+import ca.bralten.moodband.data.local.entity.ObserverProfileEntity
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PreviouslyLoggedMedication
 import ca.bralten.moodband.domain.model.SleepSource
@@ -18,6 +23,7 @@ import ca.bralten.moodband.domain.mood.FieveDunnerScale
 import java.time.Clock
 import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 
 class MedicationRepository(
@@ -371,6 +377,206 @@ class MoodLogRepository(
                     )
                 }
             }
+        }
+    }
+}
+
+class ObserverLogRepository(
+    private val dao: ObserverLogDao,
+    private val clock: Clock,
+) {
+    fun observeLogsForSubjectOnDate(subjectId: String, date: LocalDate): Flow<List<ObserverLog>> {
+        val dateStr = date.toString()
+        return combine(
+            dao.observeEntriesForSubjectOnDate(subjectId, dateStr),
+            dao.observeIndicatorsForSubjectOnDate(subjectId, dateStr),
+        ) { entries, indicators ->
+            mapToDomain(entries, indicators)
+        }
+    }
+
+    suspend fun getLog(date: LocalDate, subjectId: String, observerId: String): ObserverLog? {
+        val dateStr = date.toString()
+        val entry = dao.getEntry(dateStr, subjectId, observerId) ?: return null
+        val indicators = dao.getIndicatorsForEntry(dateStr, subjectId, observerId)
+        return toDomain(entry, indicators)
+    }
+
+    fun observeLogsForSubjectInRange(
+        subjectId: String,
+        start: LocalDate,
+        end: LocalDate,
+    ): Flow<List<ObserverLog>> {
+        val startStr = start.toString()
+        val endStr = end.toString()
+        return combine(
+            dao.observeEntriesForSubjectInRange(subjectId, startStr, endStr),
+            dao.observeIndicatorsForSubjectInRange(subjectId, startStr, endStr),
+        ) { entries, indicators ->
+            mapToDomain(entries, indicators)
+        }
+    }
+
+    fun observeAllLogsForSubject(subjectId: String): Flow<List<ObserverLog>> {
+        return combine(
+            dao.observeAllEntriesForSubject(subjectId),
+            dao.observeAllIndicatorsForSubject(subjectId),
+        ) { entries, indicators ->
+            mapToDomain(entries, indicators)
+        }
+    }
+
+    suspend fun getAllLogsForSubject(subjectId: String): List<ObserverLog> {
+        val entries = dao.getAllEntriesForSubject(subjectId)
+        val indicators = dao.getAllIndicatorsForSubject(subjectId)
+        return mapToDomain(entries, indicators)
+    }
+
+    fun observeHasUnknownIndicators(subjectId: String): Flow<Boolean> {
+        return dao.observeUnknownIndicatorsForSubject(subjectId).map { rows ->
+            rows.any { OrthogonalIndicator.fromKey(it.indicatorId) == null }
+        }
+    }
+
+    suspend fun saveObserverLog(
+        log: ObserverLog,
+        isLocalPassThePhone: Boolean = true,
+    ) {
+        val nowMillis = clock.millis()
+        val dateKey = log.date.toString()
+        val existing = dao.getEntry(dateKey, log.subjectId, log.observerId)
+        val createdAt = existing?.createdAtEpochMillis
+            ?: log.createdAtEpochMillis.takeIf { it > 0L }
+            ?: nowMillis
+
+        val clampedBaseline = log.baselineMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+        val (validHigh, validLow) = FieveDunnerScale.reconcileTransients(
+            baseline = clampedBaseline,
+            transientHigh = log.transientHigh,
+            transientLow = log.transientLow,
+        )
+
+        val labelSnapshot = log.observerLabel.trim()
+        val entryEntity = ObserverEntryEntity(
+            logDate = dateKey,
+            subjectId = log.subjectId,
+            observerId = log.observerId,
+            baselineMood = clampedBaseline,
+            transientHigh = validHigh,
+            transientLow = validLow,
+            note = log.note.trim(),
+            observerLabelSnapshot = labelSnapshot,
+            createdAtEpochMillis = createdAt,
+            updatedAtEpochMillis = nowMillis,
+        )
+
+        val indicatorEntities = buildList {
+            for ((indicator, severity) in log.indicatorScores) {
+                if (severity in 1..OrthogonalIndicator.MAX_SEVERITY) {
+                    add(
+                        ObserverIndicatorLogEntity(
+                            logDate = dateKey,
+                            subjectId = log.subjectId,
+                            observerId = log.observerId,
+                            indicatorId = indicator.name,
+                            severity = severity,
+                            isUnknownIndicator = false,
+                        ),
+                    )
+                }
+            }
+            for ((rawId, severity) in log.unknownIndicatorScores) {
+                val cleanId = rawId.trim()
+                if (cleanId.isNotEmpty() && severity in 1..OrthogonalIndicator.MAX_SEVERITY) {
+                    val resolved = OrthogonalIndicator.fromKey(cleanId)
+                    add(
+                        ObserverIndicatorLogEntity(
+                            logDate = dateKey,
+                            subjectId = log.subjectId,
+                            observerId = log.observerId,
+                            indicatorId = resolved?.name ?: cleanId,
+                            severity = severity,
+                            isUnknownIndicator = resolved == null,
+                        ),
+                    )
+                }
+            }
+        }
+
+        dao.upsertProfile(
+            ObserverProfileEntity(
+                observerId = log.observerId,
+                displayLabel = labelSnapshot,
+                isLocalPassThePhone = isLocalPassThePhone,
+                updatedAtEpochMillis = nowMillis,
+            ),
+        )
+        dao.saveFullObserverLog(entryEntity, indicatorEntities)
+    }
+
+    suspend fun deleteObserverLog(date: LocalDate, subjectId: String, observerId: String) {
+        dao.deleteEntry(date.toString(), subjectId, observerId)
+    }
+
+    private fun mapToDomain(
+        entries: List<ObserverEntryEntity>,
+        indicators: List<ObserverIndicatorLogEntity>,
+    ): List<ObserverLog> {
+        val grouped = indicators.groupBy { Triple(it.logDate, it.subjectId, it.observerId) }
+        return entries.map { entry ->
+            toDomain(entry, grouped[Triple(entry.logDate, entry.subjectId, entry.observerId)].orEmpty())
+        }
+    }
+
+    private fun toDomain(
+        entry: ObserverEntryEntity,
+        indicatorRows: List<ObserverIndicatorLogEntity>,
+    ): ObserverLog {
+        val knownRaw = mutableMapOf<OrthogonalIndicator, Int>()
+        val unknownRaw = LinkedHashMap<String, Int>()
+        for (row in indicatorRows) {
+            if (row.severity !in 1..OrthogonalIndicator.MAX_SEVERITY) continue
+            val resolved = OrthogonalIndicator.fromKey(row.indicatorId)
+            if (resolved != null) {
+                knownRaw[resolved] = row.severity
+            } else {
+                unknownRaw[row.indicatorId] = row.severity
+            }
+        }
+        val orderedKnown = LinkedHashMap<OrthogonalIndicator, Int>()
+        for (indicator in OrthogonalIndicator.entries) {
+            knownRaw[indicator]?.let { orderedKnown[indicator] = it }
+        }
+        return ObserverLog(
+            date = LocalDate.parse(entry.logDate),
+            subjectId = entry.subjectId,
+            observerId = entry.observerId,
+            observerLabel = entry.observerLabelSnapshot,
+            baselineMood = entry.baselineMood,
+            transientHigh = entry.transientHigh,
+            transientLow = entry.transientLow,
+            note = entry.note,
+            indicatorScores = orderedKnown,
+            unknownIndicatorScores = unknownRaw,
+            createdAtEpochMillis = entry.createdAtEpochMillis,
+            updatedAtEpochMillis = entry.updatedAtEpochMillis,
+        )
+    }
+
+    companion object {
+        /**
+         * For v1 UI, keeps Pass-the-Phone and Standalone observer IDs strictly separate in storage
+         * and selects the single most recently updated entry per calendar date (tie-break by observerId).
+         */
+        fun selectLatestPerDate(logs: List<ObserverLog>): Map<LocalDate, ObserverLog> {
+            return logs
+                .groupBy { it.date }
+                .mapValues { (_, dayLogs) ->
+                    dayLogs.maxWith(
+                        compareBy<ObserverLog> { it.updatedAtEpochMillis }
+                            .thenBy { it.observerId },
+                    )
+                }
         }
     }
 }

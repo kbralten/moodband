@@ -33,10 +33,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import ca.bralten.moodband.domain.model.UserPreferences
 import ca.bralten.moodband.notifications.ReminderConstants
 import ca.bralten.moodband.ui.analytics.InsightsScreen
@@ -49,11 +51,15 @@ import ca.bralten.moodband.ui.log.DailyLogScreen
 import ca.bralten.moodband.ui.log.DailyLogViewModel
 import ca.bralten.moodband.ui.medications.MedicationManagerScreen
 import ca.bralten.moodband.ui.medications.MedicationManagerViewModel
+import ca.bralten.moodband.ui.observer.ObserverCheckInScreen
+import ca.bralten.moodband.ui.observer.ObserverCheckInViewModel
+import ca.bralten.moodband.ui.settings.IndicatorSettingsTarget
 import ca.bralten.moodband.ui.settings.OrthogonalIndicatorsSettingsScreen
 import ca.bralten.moodband.ui.settings.OrthogonalIndicatorsSettingsViewModel
 import ca.bralten.moodband.ui.settings.SettingsScreen
 import ca.bralten.moodband.ui.settings.SettingsViewModel
 import ca.bralten.moodband.ui.theme.MoodbandTheme
+import java.time.LocalDate
 
 private object Routes {
     const val LOG = "log"
@@ -61,8 +67,12 @@ private object Routes {
     const val INSIGHTS = "insights"
     const val SETTINGS = "settings"
     const val INDICATORS = "indicators"
+    const val OBSERVER_INDICATORS = "observer_indicators"
     const val MEDICATIONS = "medications"
     const val EXPORT = "export"
+    const val PASS_THE_PHONE_OBSERVER = "observer_checkin/{dateIso}"
+
+    fun passThePhoneObserver(date: LocalDate): String = "observer_checkin/$date"
 }
 
 private data class BottomNavTab(
@@ -121,6 +131,7 @@ private fun MoodbandRoot(
     val dailyLogViewModel: DailyLogViewModel = viewModel(
         factory = DailyLogViewModel.Factory(
             moodLogRepository = container.moodLogRepository,
+            observerLogRepository = container.observerLogRepository,
             medicationRepository = container.medicationRepository,
             preferencesRepository = container.preferencesRepository,
             healthConnectRepository = container.healthConnectRepository,
@@ -184,6 +195,9 @@ private fun MoodbandRoot(
                     healthConnectPermissions = container.healthConnectRepository.requiredPermissions,
                     onNavigateToIndicators = { navController.navigate(Routes.INDICATORS) },
                     onNavigateToMedications = { navController.navigate(Routes.MEDICATIONS) },
+                    onOpenPassThePhoneObserver = { date ->
+                        navController.navigate(Routes.passThePhoneObserver(date))
+                    },
                 )
             }
             composable(Routes.HISTORY) {
@@ -191,6 +205,7 @@ private fun MoodbandRoot(
                     factory = HistoryViewModel.Factory(
                         moodLogRepository = container.moodLogRepository,
                         preferencesRepository = container.preferencesRepository,
+                        observerLogRepository = container.observerLogRepository,
                         clock = container.clock,
                     ),
                 )
@@ -207,6 +222,7 @@ private fun MoodbandRoot(
                     factory = InsightsViewModel.Factory(
                         moodLogRepository = container.moodLogRepository,
                         preferencesRepository = container.preferencesRepository,
+                        observerLogRepository = container.observerLogRepository,
                         clock = container.clock,
                     ),
                 )
@@ -230,17 +246,54 @@ private fun MoodbandRoot(
                     viewModel = settingsVm,
                     healthConnectRepository = container.healthConnectRepository,
                     onNavigateToIndicators = { navController.navigate(Routes.INDICATORS) },
+                    onNavigateToObserverIndicators = { navController.navigate(Routes.OBSERVER_INDICATORS) },
                     onNavigateToMedications = { navController.navigate(Routes.MEDICATIONS) },
                     onNavigateToExport = { navController.navigate(Routes.EXPORT) },
                 )
             }
             composable(Routes.INDICATORS) {
                 val indicatorsVm: OrthogonalIndicatorsSettingsViewModel = viewModel(
-                    factory = OrthogonalIndicatorsSettingsViewModel.Factory(container.preferencesRepository),
+                    factory = OrthogonalIndicatorsSettingsViewModel.Factory(
+                        preferencesRepository = container.preferencesRepository,
+                        target = IndicatorSettingsTarget.PRIMARY,
+                    ),
                 )
                 OrthogonalIndicatorsSettingsScreen(
                     viewModel = indicatorsVm,
                     onNavigateBack = { navController.popBackStack() },
+                    target = IndicatorSettingsTarget.PRIMARY,
+                )
+            }
+            composable(Routes.OBSERVER_INDICATORS) {
+                val observerIndicatorsVm: OrthogonalIndicatorsSettingsViewModel = viewModel(
+                    factory = OrthogonalIndicatorsSettingsViewModel.Factory(
+                        preferencesRepository = container.preferencesRepository,
+                        target = IndicatorSettingsTarget.PASS_THE_PHONE_OBSERVER,
+                    ),
+                )
+                OrthogonalIndicatorsSettingsScreen(
+                    viewModel = observerIndicatorsVm,
+                    onNavigateBack = { navController.popBackStack() },
+                    target = IndicatorSettingsTarget.PASS_THE_PHONE_OBSERVER,
+                )
+            }
+            composable(
+                route = Routes.PASS_THE_PHONE_OBSERVER,
+                arguments = listOf(navArgument("dateIso") { type = NavType.StringType }),
+            ) { entry ->
+                val dateIso = entry.arguments?.getString("dateIso")
+                val targetDate = dateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                    ?: LocalDate.now(container.clock)
+                val observerVm: ObserverCheckInViewModel = viewModel(
+                    factory = ObserverCheckInViewModel.Factory(
+                        date = targetDate,
+                        observerLogRepository = container.observerLogRepository,
+                        preferencesRepository = container.preferencesRepository,
+                    ),
+                )
+                ObserverCheckInScreen(
+                    viewModel = observerVm,
+                    onFinished = { navController.popBackStack() },
                 )
             }
             composable(Routes.MEDICATIONS) {
@@ -259,6 +312,7 @@ private fun MoodbandRoot(
                         preferencesRepository = container.preferencesRepository,
                         pdfReportGenerator = container.pdfReportGenerator,
                         csvReportGenerator = container.csvReportGenerator,
+                        observerLogRepository = container.observerLogRepository,
                         clock = container.clock,
                     ),
                 )

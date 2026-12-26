@@ -97,6 +97,10 @@ data class ChartPalette(
     val upwardHeatmapLevel1: Color,
     val upwardHeatmapLevel2: Color,
     val upwardHeatmapLevel3: Color,
+    val observerAccent: Color,
+    val observerLine: Color,
+    val observerGapConnector: Color,
+    val observerDivergenceStroke: Color,
 ) {
     fun heatmapColor(
         severity: Int,
@@ -143,6 +147,10 @@ data class ChartPalette(
             upwardHeatmapLevel1 = Color(0xFF7FD1C8),
             upwardHeatmapLevel2 = Color(0xFF269B94),
             upwardHeatmapLevel3 = Color(0xFF006B66),
+            observerAccent = Color(0xFF6D3B8E),
+            observerLine = Color(0xFF6D3B8E).copy(alpha = 0.55f),
+            observerGapConnector = Color(0x88B3261E),
+            observerDivergenceStroke = Color(0xFFB3261E),
         )
 
         fun dark(): ChartPalette = ChartPalette(
@@ -172,6 +180,10 @@ data class ChartPalette(
             upwardHeatmapLevel1 = Color(0xFF2E6E6B),
             upwardHeatmapLevel2 = Color(0xFF2FA8A1),
             upwardHeatmapLevel3 = Color(0xFF5CE1D8),
+            observerAccent = Color(0xFFC89BE8),
+            observerLine = Color(0xFFC89BE8).copy(alpha = 0.55f),
+            observerGapConnector = Color(0x99FF8A80),
+            observerDivergenceStroke = Color(0xFFFF8A80),
         )
 
         fun print(): ChartPalette = ChartPalette(
@@ -201,6 +213,10 @@ data class ChartPalette(
             upwardHeatmapLevel1 = Color(0xFF8CD4CC),
             upwardHeatmapLevel2 = Color(0xFF28968F),
             upwardHeatmapLevel3 = Color(0xFF0A6661),
+            observerAccent = Color(0xFF5B2C82),
+            observerLine = Color(0xFF5B2C82).copy(alpha = 0.55f),
+            observerGapConnector = Color(0x88AE2019),
+            observerDivergenceStroke = Color(0xFFAE2019),
         )
     }
 }

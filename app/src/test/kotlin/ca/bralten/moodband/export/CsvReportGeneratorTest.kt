@@ -3,6 +3,7 @@ package ca.bralten.moodband.export
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
 import java.time.LocalDate
@@ -227,6 +228,85 @@ class CsvReportGeneratorTest {
         assertEquals("Line 1, with \"quotes\"\nLine 2\r\nLine 3", byCol["daily_note"])
         assertEquals("Restless, \"vivid\" dreams\nWoke early", byCol["sleep_note"])
         assertEquals("Med A: 10 mg [with food, \"AM\"]", byCol["medications"])
+    }
+
+    @Test
+    fun includeObserverTrueAddsObserverColumnsAndObserverOnlyRows() {
+        val d1 = LocalDate.of(2026, 12, 1)
+        val d2 = LocalDate.of(2026, 12, 2) // observer-only
+        val primary = listOf(
+            DailyLog(
+                date = d1,
+                baselineMood = 50,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "Felt fine",
+                sleepMinutes = null,
+                sleepSource = SleepSource.NONE,
+                sleepNote = "",
+            ),
+        )
+        val observer = listOf(
+            ObserverLog(
+                date = d1,
+                subjectId = "s1",
+                observerId = "o1",
+                observerLabel = "Partner",
+                baselineMood = 66,
+                transientHigh = 74,
+                transientLow = null,
+                note = "Seemed edgy after lunch",
+                indicatorScores = mapOf(OrthogonalIndicator.IRRITABILITY to 2),
+                unknownIndicatorScores = mapOf("future_ind" to 3),
+            ),
+            ObserverLog(
+                date = d2,
+                subjectId = "s1",
+                observerId = "o1",
+                observerLabel = "Partner",
+                baselineMood = 60,
+                transientHigh = null,
+                transientLow = null,
+                note = "Observer only day",
+            ),
+        )
+
+        val csvIncluded = CsvReportGenerator.buildCsvContent(
+            entries = primary,
+            includeSleep = false,
+            observerEntries = observer,
+            includeObserver = true,
+        )
+        val rows = parseCsvRows(csvIncluded)
+        assertEquals(3, rows.size)
+        val header = rows[0]
+        val row1 = header.zip(rows[1]).toMap()
+        val row2 = header.zip(rows[2]).toMap()
+
+        assertEquals("2026-12-01", row1["date"])
+        assertEquals("50", row1["baseline_mood"])
+        assertEquals("Partner", row1["observer_label"])
+        assertEquals("66", row1["observer_baseline_mood"])
+        assertEquals("74", row1["observer_transient_high"])
+        assertEquals("2", row1["observer_indicator_irritability"])
+        assertEquals("Seemed edgy after lunch", row1["observer_note"])
+
+        assertEquals("2026-12-02", row2["date"])
+        assertEquals("", row2["baseline_mood"])
+        assertEquals("60", row2["observer_baseline_mood"])
+        assertEquals("0", row2["observer_indicator_irritability"])
+        assertEquals("Observer only day", row2["observer_note"])
+
+        // When includeObserver = false, output is Primary-only with no observer columns or observer-only rows
+        val csvExcluded = CsvReportGenerator.buildCsvContent(
+            entries = primary,
+            includeSleep = false,
+            observerEntries = observer,
+            includeObserver = false,
+        )
+        val excludedRows = parseCsvRows(csvExcluded)
+        assertEquals(2, excludedRows.size)
+        assertFalse(excludedRows[0].any { it.startsWith("observer_") })
     }
 
     private fun parseCsvRows(csv: String): List<List<String>> {

@@ -47,6 +47,54 @@ enum class ExportFormat {
   CSV,
 }
 
+enum class AppModality {
+  PRIMARY,
+  STANDALONE_OBSERVER,
+}
+
+enum class IndicatorRowMode {
+  PRIMARY_ONLY,
+  BOTH,
+  OBSERVER_ONLY,
+}
+
+data class IndicatorTrackRow(
+  val indicator: OrthogonalIndicator,
+  val mode: IndicatorRowMode,
+)
+
+data class ObserverLog(
+  val date: LocalDate,
+  val subjectId: String,
+  val observerId: String,
+  val observerLabel: String = "",
+  val baselineMood: Int?,
+  val transientHigh: Int?,
+  val transientLow: Int?,
+  val note: String = "",
+  val indicatorScores: Map<OrthogonalIndicator, Int> = emptyMap(),
+  val unknownIndicatorScores: Map<String, Int> = emptyMap(),
+  val createdAtEpochMillis: Long = 0L,
+  val updatedAtEpochMillis: Long = 0L,
+) {
+  val resolvedLabel: String
+    get() = observerLabel.trim().ifBlank { "Observer" }
+
+  val hasUnknownIndicators: Boolean
+    get() = unknownIndicatorScores.isNotEmpty()
+}
+
+data class ObserverDivergenceSummary(
+  val observerDays: Int = 0,
+  val pairedMoodDays: Int = 0,
+  val observerOnlyDays: Int = 0,
+  val meanObserverBaselineMood: Double? = null,
+  val meanSignedDiffSelfMinusObserver: Double? = null,
+  val meanAbsoluteDiff: Double? = null,
+  val notableMoodGapDays: Int = 0,
+  val notableIndicatorGapDays: Int = 0,
+)
+
 data class MedicationMaster(
   val id: Long = 0L,
   val name: String,
@@ -109,6 +157,15 @@ data class UserPreferences(
   val sleepReminderTimeMinutes: Int = 8 * 60,
   val dynamicColorEnabled: Boolean = true,
   val enabledIndicators: Set<OrthogonalIndicator> = emptySet(),
+  val appModality: AppModality = AppModality.PRIMARY,
+  val hasCompletedModalityChoice: Boolean = false,
+  val localSubjectId: String = "",
+  val localPassThePhoneObserverId: String = "",
+  val passThePhoneObserverEnabled: Boolean = false,
+  val passThePhoneObserverLabel: String = "",
+  val passThePhoneIndicators: Set<OrthogonalIndicator> = emptySet(),
+  val hasInitializedPassThePhoneIndicators: Boolean = false,
+  val showObserverOverlayOnCharts: Boolean = true,
 ) {
   val overnightCutoffTime: LocalTime
     get() = LocalTime.of(overnightCutoffMinutes / 60, overnightCutoffMinutes % 60)
@@ -121,6 +178,12 @@ data class UserPreferences(
 
   val enabledIndicatorsOrdered: List<OrthogonalIndicator>
     get() = OrthogonalIndicator.ordered(enabledIndicators)
+
+  val passThePhoneIndicatorsOrdered: List<OrthogonalIndicator>
+    get() = OrthogonalIndicator.ordered(passThePhoneIndicators)
+
+  val resolvedPassThePhoneObserverLabel: String
+    get() = passThePhoneObserverLabel.trim().ifBlank { "Observer" }
 }
 
 data class IndicatorIncidence(
@@ -173,7 +236,15 @@ data class ChartDayPoint(
   val scheduledTaken: Int,
   val prnDoseEvents: Int,
   val indicatorScores: Map<OrthogonalIndicator, Int> = emptyMap(),
+  val observerBaselineMood: Int? = null,
+  val observerTransientHigh: Int? = null,
+  val observerTransientLow: Int? = null,
+  val observerLabel: String? = null,
+  val observerIndicatorScores: Map<OrthogonalIndicator, Int> = emptyMap(),
 ) {
   val hasSleepStages: Boolean
     get() = sleepRemMinutes != null || sleepLightMinutes != null || sleepDeepMinutes != null
+
+  val hasObserverData: Boolean
+    get() = observerBaselineMood != null || observerIndicatorScores.isNotEmpty()
 }

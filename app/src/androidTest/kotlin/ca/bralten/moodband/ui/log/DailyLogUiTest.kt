@@ -91,7 +91,13 @@ class DailyLogUiTest {
     private fun createViewModel(): DailyLogViewModel {
         return ViewModelProvider(
             viewModelStore,
-            DailyLogViewModel.Factory(logRepo, medRepo, prefsRepo, hcRepo, fixedClock),
+            DailyLogViewModel.Factory(
+                moodLogRepository = logRepo,
+                medicationRepository = medRepo,
+                preferencesRepository = prefsRepo,
+                healthConnectRepository = hcRepo,
+                clock = fixedClock,
+            ),
         )[DailyLogViewModel::class.java]
     }
 
