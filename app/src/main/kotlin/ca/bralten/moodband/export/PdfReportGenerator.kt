@@ -16,10 +16,12 @@ import android.text.style.StyleSpan
 import androidx.core.content.FileProvider
 import androidx.core.graphics.toColorInt
 import androidx.core.graphics.withTranslation
+import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.analytics.AnalyticsCalculator
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.IndicatorPolarity
+import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PdfExportRange
 import ca.bralten.moodband.ui.charts.renderMoodbandChartsBitmap
@@ -30,6 +32,7 @@ import java.time.Clock
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -67,13 +70,36 @@ class PdfReportGenerator(
         entries: List<DailyLog>,
         includeSleep: Boolean,
         activeIndicators: List<OrthogonalIndicator> = emptyList(),
+        observerEntries: List<ObserverLog> = emptyList(),
+        includeObserver: Boolean = true,
     ): GeneratedPdfResult = withContext(Dispatchers.IO) {
         val sortedEntries = entries.sortedBy { it.date }
+        val primaryByDate = sortedEntries.associateBy { it.date }
+        val observerByDate = if (includeObserver) {
+            ObserverLogRepository.selectLatestPerDate(observerEntries)
+        } else {
+            emptyMap()
+        }
+        val effectiveObserverList = observerByDate.values.toList()
+        val allDates = (primaryByDate.keys + observerByDate.keys).sorted()
         val summary = AnalyticsCalculator.summarize(sortedEntries)
-        val chartPoints = AnalyticsCalculator.toChartPoints(sortedEntries)
-        val reportIndicators = OrthogonalIndicator.ordered(
-            activeIndicators + summary.indicatorIncidences.keys,
+        val divergence = AnalyticsCalculator.summarizeObserverDivergence(
+            entries = sortedEntries,
+            observerEntries = effectiveObserverList,
+            primaryEnabledIndicators = activeIndicators.toSet(),
         )
+        val chartPoints = AnalyticsCalculator.toChartPoints(
+            entries = sortedEntries,
+            observerEntries = effectiveObserverList,
+        )
+        // Strictly KNOWN indicators only — unrecognized indicators are omitted from clinician PDFs.
+        val indicatorRows = AnalyticsCalculator.buildIndicatorTrackRows(
+            primaryEnabled = activeIndicators.toSet(),
+            primaryLogs = sortedEntries,
+            observerLogs = effectiveObserverList,
+            includeObserver = includeObserver && effectiveObserverList.isNotEmpty(),
+        )
+        val reportIndicators = indicatorRows.map { it.indicator }
 
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val slug = when (range) {
@@ -200,12 +226,13 @@ class PdfReportGenerator(
             }
 
             val hasSleepStagesSummary = includeSleep && summary.loggedSleepStagesDays > 0
+            val hasObserverSummary = effectiveObserverList.isNotEmpty()
             val boxTop = cursorY
             val baseBoxHeight = when {
                 hasSleepStagesSummary -> 84f
                 includeSleep -> 68f
                 else -> 52f
-            }
+            } + if (hasObserverSummary) 16f else 0f
             val boxHeight = if (indicatorSummaryLayout != null) {
                 baseBoxHeight + indicatorSummaryLayout.height + 6f
             } else {
@@ -267,12 +294,26 @@ class PdfReportGenerator(
                     )
                 }
             }
+            if (hasObserverSummary) {
+                val obsY = boxTop + when {
+                    hasSleepStagesSummary -> 86f
+                    includeSleep -> 70f
+                    else -> 54f
+                }
+                val obsMean = divergence.meanObserverBaselineMood?.let { String.format(locale, "%.1f", it) } ?: "—"
+                canvas.drawText(
+                    "Observer Days: ${divergence.observerDays}   •   Mean Observer Mood: $obsMean   •   Gaps ≥10: ${divergence.notableMoodGapDays}d",
+                    MARGIN + 10f,
+                    obsY,
+                    statPaint,
+                )
+            }
             if (indicatorSummaryLayout != null) {
                 val indicatorTopY = boxTop + when {
                     hasSleepStagesSummary -> 80f
                     includeSleep -> 64f
                     else -> 48f
-                }
+                } + if (hasObserverSummary) 16f else 0f
                 canvas.withTranslation(x = MARGIN + 10f, y = indicatorTopY) {
                     indicatorSummaryLayout.draw(this)
                 }
@@ -284,7 +325,7 @@ class PdfReportGenerator(
             cursorY += 8f
 
             val baseChartHeightPt = if (includeSleep) 270f else 195f
-            val extraIndicatorChartPt = (reportIndicators.size * 14f).coerceAtMost(185f)
+            val extraIndicatorChartPt = (reportIndicators.size * 15f).coerceAtMost(195f)
             val maxAvailableChartPt = (FOOTER_Y - 12f - cursorY).coerceAtLeast(160f)
             val chartHeightPt = (baseChartHeightPt + extraIndicatorChartPt).coerceAtMost(maxAvailableChartPt)
             val chartBitmap = renderMoodbandChartsBitmap(
@@ -294,6 +335,8 @@ class PdfReportGenerator(
                 points = chartPoints,
                 includeSleep = includeSleep,
                 indicators = reportIndicators,
+                indicatorRows = indicatorRows,
+                showObserver = hasObserverSummary,
             )
             canvas.drawBitmap(
                 chartBitmap,
@@ -317,12 +360,14 @@ class PdfReportGenerator(
             val columns = buildColumns(includeSleep)
             cursorY = drawTableHeader(canvas, cursorY, columns, headerBgPaint, headerCellPaint)
 
-            if (sortedEntries.isEmpty()) {
+            if (allDates.isEmpty()) {
                 canvas.drawText("No entries recorded for this period.", MARGIN + 6f, cursorY + 18f, bodyPaint)
             } else {
                 val rowDateFormatter = dateFormatter()
-                for ((rowIndex, entry) in sortedEntries.withIndex()) {
-                    val rowTexts = buildRowTexts(entry, includeSleep, rowDateFormatter, locale)
+                for ((rowIndex, date) in allDates.withIndex()) {
+                    val entry = primaryByDate[date]
+                    val observer = observerByDate[date]
+                    val rowTexts = buildRowTexts(date, entry, observer, includeSleep, rowDateFormatter, locale)
                     val layouts = columns.mapIndexed { colIdx, col ->
                         StaticLayout.Builder.obtain(
                             rowTexts[colIdx],
@@ -337,16 +382,22 @@ class PdfReportGenerator(
                     }
                     val rowHeight = (layouts.maxOf { it.height } + 10f).coerceAtLeast(22f)
 
-                    val upwardDaySummary = OrthogonalIndicator.formatDaySummary(
-                        entry.indicatorScores,
-                        IndicatorPolarity.UPWARD,
-                    )
-                    val downwardDaySummary = OrthogonalIndicator.formatDaySummary(
-                        entry.indicatorScores,
-                        IndicatorPolarity.DOWNWARD,
-                    )
-                    val isMixedDay = OrthogonalIndicator.isMixedStateDay(entry.indicatorScores)
-                    val subLayout = if (upwardDaySummary.isNotBlank() || downwardDaySummary.isNotBlank()) {
+                    val upwardDaySummary = entry?.let {
+                        OrthogonalIndicator.formatDaySummary(it.indicatorScores, IndicatorPolarity.UPWARD)
+                    }.orEmpty()
+                    val downwardDaySummary = entry?.let {
+                        OrthogonalIndicator.formatDaySummary(it.indicatorScores, IndicatorPolarity.DOWNWARD)
+                    }.orEmpty()
+                    val isMixedDay = entry?.let { OrthogonalIndicator.isMixedStateDay(it.indicatorScores) } ?: false
+                    // Only known indicators are rendered in clinician PDFs.
+                    val observerIndSummary = observer?.let {
+                        OrthogonalIndicator.formatDaySummary(it.indicatorScores)
+                    }.orEmpty()
+                    val subLayout = if (
+                        upwardDaySummary.isNotBlank() ||
+                        downwardDaySummary.isNotBlank() ||
+                        observerIndSummary.isNotBlank()
+                    ) {
                         val spannable = SpannableStringBuilder().apply {
                             if (isMixedDay) {
                                 val mixedTag = "[Mixed] "
@@ -370,6 +421,14 @@ class PdfReportGenerator(
                                 append(downPrefix)
                                 setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                                 append(downwardDaySummary)
+                            }
+                            if (observerIndSummary.isNotBlank() && observer != null) {
+                                if (isNotEmpty()) append("   •   ")
+                                val obsPrefix = "${observer.resolvedLabel}: "
+                                val start = length
+                                append(obsPrefix)
+                                setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                append(observerIndSummary)
                             }
                         }
                         StaticLayout.Builder.obtain(
@@ -468,19 +527,31 @@ class PdfReportGenerator(
     }
 
     private fun buildRowTexts(
-        entry: DailyLog,
+        date: LocalDate,
+        entry: DailyLog?,
+        observer: ObserverLog?,
         includeSleep: Boolean,
         rowDateFormatter: DateTimeFormatter,
         locale: Locale,
-    ): List<String> {
-        val dateText = entry.date.format(rowDateFormatter)
+    ): List<CharSequence> {
+        val dateText = date.format(rowDateFormatter)
         val moodText = buildString {
-            append(entry.baselineMood?.toString() ?: "—")
-            if (entry.transientHigh != null || entry.transientLow != null) {
+            append(entry?.baselineMood?.toString() ?: "—")
+            if (entry != null && (entry.transientHigh != null || entry.transientLow != null)) {
                 append("\nHi: ${entry.transientHigh ?: "—"} / Lo: ${entry.transientLow ?: "—"}")
             }
+            if (observer != null) {
+                append("\n${observer.resolvedLabel}: ${observer.baselineMood?.toString() ?: "—"}")
+                if (entry?.baselineMood != null && observer.baselineMood != null) {
+                    val gap = abs(entry.baselineMood - observer.baselineMood)
+                    if (gap >= 10) append(" (Δ $gap)")
+                }
+                if (observer.transientHigh != null || observer.transientLow != null) {
+                    append("\n  Hi: ${observer.transientHigh ?: "—"} / Lo: ${observer.transientLow ?: "—"}")
+                }
+            }
         }
-        val medsText = if (entry.medicationLogs.isEmpty()) {
+        val medsText = if (entry == null || entry.medicationLogs.isEmpty()) {
             "—"
         } else {
             entry.medicationLogs.joinToString("\n") { med ->
@@ -499,29 +570,55 @@ class PdfReportGenerator(
                 }
             }
         }
-        val dailyNote = entry.dailyNote.ifBlank { "—" }
+        val dailyNote: CharSequence = buildDailyNoteCell(entry, observer)
 
         return if (includeSleep) {
-            val sleepText = buildString {
-                append(entry.sleepMinutes?.let { "${it / 60}h ${it % 60}m" } ?: "—")
-                if (entry.hasSleepStages) {
-                    append(
-                        "\n${
-                            formatSleepStagesInline(
-                                deepMinutes = entry.sleepDeepMinutes,
-                                remMinutes = entry.sleepRemMinutes,
-                                lightMinutes = entry.sleepLightMinutes,
-                            )
-                        }",
-                    )
-                }
-                if (entry.sleepNote.isNotBlank()) {
-                    append("\n${entry.sleepNote}")
+            val sleepText = if (entry == null) {
+                "—"
+            } else {
+                buildString {
+                    append(entry.sleepMinutes?.let { "${it / 60}h ${it % 60}m" } ?: "—")
+                    if (entry.hasSleepStages) {
+                        append(
+                            "\n${
+                                formatSleepStagesInline(
+                                    deepMinutes = entry.sleepDeepMinutes,
+                                    remMinutes = entry.sleepRemMinutes,
+                                    lightMinutes = entry.sleepLightMinutes,
+                                )
+                            }",
+                        )
+                    }
+                    if (entry.sleepNote.isNotBlank()) {
+                        append("\n${entry.sleepNote}")
+                    }
                 }
             }
             listOf(dateText, moodText, sleepText, medsText, dailyNote)
         } else {
             listOf(dateText, moodText, medsText, dailyNote)
+        }
+    }
+
+    private fun buildDailyNoteCell(
+        entry: DailyLog?,
+        observer: ObserverLog?,
+    ): CharSequence {
+        val primaryNote = entry?.dailyNote?.trim().orEmpty()
+        val obsNote = observer?.note?.trim().orEmpty()
+        if (obsNote.isEmpty()) {
+            return primaryNote.ifBlank { "—" }
+        }
+        return SpannableStringBuilder().apply {
+            if (primaryNote.isNotEmpty()) {
+                append(primaryNote)
+                append("\n")
+            }
+            val prefix = "${observer!!.resolvedLabel}: "
+            val start = length
+            append(prefix)
+            setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            append("\"$obsNote\"")
         }
     }
 

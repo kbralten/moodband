@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import ca.bralten.moodband.MainActivity
 import ca.bralten.moodband.MoodbandApplication
 import ca.bralten.moodband.R
+import ca.bralten.moodband.domain.model.AppModality
 import ca.bralten.moodband.domain.model.ManualSleepReminderMode
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.domain.model.UserPreferences
@@ -28,18 +29,23 @@ import kotlinx.coroutines.launch
 object ReminderConstants {
     const val CHANNEL_MOOD = "mood_reminders"
     const val CHANNEL_SLEEP = "sleep_reminders"
+    const val CHANNEL_OBSERVER = "observer_reminders"
 
     const val ACTION_REMINDER_MOOD = "ca.bralten.moodband.action.REMINDER_MOOD"
     const val ACTION_REMINDER_SLEEP = "ca.bralten.moodband.action.REMINDER_SLEEP"
+    const val ACTION_REMINDER_OBSERVER = "ca.bralten.moodband.action.REMINDER_OBSERVER"
 
     const val EXTRA_DEEP_LINK_TARGET = "extra_deep_link_target"
     const val TARGET_MOOD = "mood"
     const val TARGET_SLEEP = "sleep"
+    const val TARGET_OBSERVER = "observer"
 
     private const val REQ_CODE_MOOD = 1001
     private const val REQ_CODE_SLEEP = 1002
+    private const val REQ_CODE_OBSERVER = 1003
     private const val NOTIF_ID_MOOD = 2001
     private const val NOTIF_ID_SLEEP = 2002
+    private const val NOTIF_ID_OBSERVER = 2003
 
     fun createNotificationChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -57,8 +63,16 @@ object ReminderConstants {
         ).apply {
             description = context.getString(R.string.notif_channel_sleep_desc)
         }
+        val observerChannel = NotificationChannel(
+            CHANNEL_OBSERVER,
+            context.getString(R.string.notif_channel_observer_name),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = context.getString(R.string.notif_channel_observer_desc)
+        }
         manager.createNotificationChannel(moodChannel)
         manager.createNotificationChannel(sleepChannel)
+        manager.createNotificationChannel(observerChannel)
     }
 
     fun moodReceiverPendingIntent(context: Context): PendingIntent {
@@ -85,8 +99,23 @@ object ReminderConstants {
         )
     }
 
-    fun notificationIdForTarget(target: String): Int =
-        if (target == TARGET_SLEEP) NOTIF_ID_SLEEP else NOTIF_ID_MOOD
+    fun observerReceiverPendingIntent(context: Context): PendingIntent {
+        val intent = Intent(context, ReminderReceiver::class.java).apply {
+            action = ACTION_REMINDER_OBSERVER
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            REQ_CODE_OBSERVER,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    fun notificationIdForTarget(target: String): Int = when (target) {
+        TARGET_SLEEP -> NOTIF_ID_SLEEP
+        TARGET_OBSERVER -> NOTIF_ID_OBSERVER
+        else -> NOTIF_ID_MOOD
+    }
 }
 
 class ReminderScheduler(private val context: Context) {
@@ -96,13 +125,28 @@ class ReminderScheduler(private val context: Context) {
     fun syncSchedules(prefs: UserPreferences, now: ZonedDateTime = ZonedDateTime.now()) {
         val manager = alarmManager ?: return
         val moodPending = ReminderConstants.moodReceiverPendingIntent(context)
+        val sleepPending = ReminderConstants.sleepReceiverPendingIntent(context)
+        val observerPending = ReminderConstants.observerReceiverPendingIntent(context)
+
+        if (prefs.appModality == AppModality.STANDALONE_OBSERVER) {
+            manager.cancel(moodPending)
+            manager.cancel(sleepPending)
+            if (prefs.observerReminderEnabled) {
+                scheduleNextDailyAlarm(manager, prefs.observerReminderTime, observerPending, now)
+            } else {
+                manager.cancel(observerPending)
+            }
+            return
+        }
+
+        // Primary Mode
+        manager.cancel(observerPending)
         if (prefs.moodReminderEnabled) {
             scheduleNextDailyAlarm(manager, prefs.moodReminderTime, moodPending, now)
         } else {
             manager.cancel(moodPending)
         }
 
-        val sleepPending = ReminderConstants.sleepReceiverPendingIntent(context)
         val shouldScheduleSleep = prefs.sleepTrackingMode == SleepTrackingMode.MANUAL &&
             prefs.manualSleepReminderMode == ManualSleepReminderMode.MORNING_REMINDER
         if (shouldScheduleSleep) {
@@ -135,8 +179,11 @@ class ReminderScheduler(private val context: Context) {
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         ReminderConstants.createNotificationChannels(context)
-        val isSleep = intent.action == ReminderConstants.ACTION_REMINDER_SLEEP
-        val target = if (isSleep) ReminderConstants.TARGET_SLEEP else ReminderConstants.TARGET_MOOD
+        val target = when (intent.action) {
+            ReminderConstants.ACTION_REMINDER_SLEEP -> ReminderConstants.TARGET_SLEEP
+            ReminderConstants.ACTION_REMINDER_OBSERVER -> ReminderConstants.TARGET_OBSERVER
+            else -> ReminderConstants.TARGET_MOOD
+        }
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -145,15 +192,19 @@ class ReminderReceiver : BroadcastReceiver() {
                 val prefs = app?.container?.preferencesRepository?.getCurrent() ?: UserPreferences()
                 app?.container?.reminderScheduler?.syncSchedules(prefs)
 
-                val shouldPost = if (isSleep) {
-                    prefs.sleepTrackingMode == SleepTrackingMode.MANUAL &&
-                        prefs.manualSleepReminderMode == ManualSleepReminderMode.MORNING_REMINDER
-                } else {
-                    prefs.moodReminderEnabled
+                val shouldPost = when (target) {
+                    ReminderConstants.TARGET_OBSERVER ->
+                        prefs.appModality == AppModality.STANDALONE_OBSERVER && prefs.observerReminderEnabled
+                    ReminderConstants.TARGET_SLEEP ->
+                        prefs.appModality == AppModality.PRIMARY &&
+                            prefs.sleepTrackingMode == SleepTrackingMode.MANUAL &&
+                            prefs.manualSleepReminderMode == ManualSleepReminderMode.MORNING_REMINDER
+                    else ->
+                        prefs.appModality == AppModality.PRIMARY && prefs.moodReminderEnabled
                 }
 
                 if (shouldPost) {
-                    postNotification(context, isSleep, target)
+                    postNotification(context, target)
                 }
             } finally {
                 pendingResult.finish()
@@ -161,7 +212,7 @@ class ReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun postNotification(context: Context, isSleep: Boolean, target: String) {
+    private fun postNotification(context: Context, target: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
                 context,
@@ -182,12 +233,24 @@ class ReminderReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val channelId = if (isSleep) ReminderConstants.CHANNEL_SLEEP else ReminderConstants.CHANNEL_MOOD
+        val channelId = when (target) {
+            ReminderConstants.TARGET_SLEEP -> ReminderConstants.CHANNEL_SLEEP
+            ReminderConstants.TARGET_OBSERVER -> ReminderConstants.CHANNEL_OBSERVER
+            else -> ReminderConstants.CHANNEL_MOOD
+        }
         val title = context.getString(
-            if (isSleep) R.string.notif_sleep_title else R.string.notif_mood_title,
+            when (target) {
+                ReminderConstants.TARGET_SLEEP -> R.string.notif_sleep_title
+                ReminderConstants.TARGET_OBSERVER -> R.string.notif_observer_title
+                else -> R.string.notif_mood_title
+            },
         )
         val body = context.getString(
-            if (isSleep) R.string.notif_sleep_body else R.string.notif_mood_body,
+            when (target) {
+                ReminderConstants.TARGET_SLEEP -> R.string.notif_sleep_body
+                ReminderConstants.TARGET_OBSERVER -> R.string.notif_observer_body
+                else -> R.string.notif_mood_body
+            },
         )
 
         val notification = NotificationCompat.Builder(context, channelId)

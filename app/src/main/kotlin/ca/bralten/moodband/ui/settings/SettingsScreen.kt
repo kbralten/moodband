@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.text.format.DateFormat
@@ -31,8 +32,13 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Medication
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PeopleOutline
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
@@ -47,6 +53,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -90,6 +97,7 @@ import ca.bralten.moodband.data.health.SleepRawRecordsResult
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MedicationRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
+import ca.bralten.moodband.domain.model.AppModality
 import ca.bralten.moodband.domain.model.ManualSleepReminderMode
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
@@ -99,6 +107,9 @@ import ca.bralten.moodband.export.GeneratedDebugSleepExport
 import ca.bralten.moodband.export.HealthConnectSleepDebugExporter
 import ca.bralten.moodband.notifications.ReminderScheduler
 import ca.bralten.moodband.ui.common.formatLocalTime
+import ca.bralten.moodband.ui.exchange.PasteObserverLinkDialog
+import ca.bralten.moodband.ui.exchange.QrCodeHelper
+import ca.bralten.moodband.ui.exchange.SeedConfigShareDialog
 import java.time.LocalTime
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -358,6 +369,25 @@ class SettingsViewModel(
         }
     }
 
+    fun setPassThePhoneObserverEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setPassThePhoneObserverEnabled(enabled)
+        }
+    }
+
+    fun setPassThePhoneObserverLabel(label: String) {
+        viewModelScope.launch {
+            preferencesRepository.setPassThePhoneObserverLabel(label)
+        }
+    }
+
+    fun switchToStandaloneObserverMode() {
+        viewModelScope.launch {
+            preferencesRepository.setAppModality(AppModality.STANDALONE_OBSERVER, markChoiceCompleted = true)
+            reminderScheduler.syncSchedules(preferencesRepository.getCurrent())
+        }
+    }
+
     class Factory(
         private val preferencesRepository: UserPreferencesRepository,
         private val medicationRepository: MedicationRepository,
@@ -396,8 +426,11 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     healthConnectRepository: HealthConnectSleepRepository,
     onNavigateToIndicators: () -> Unit = {},
+    onNavigateToObserverIndicators: () -> Unit = {},
     onNavigateToMedications: () -> Unit,
     onNavigateToExport: () -> Unit,
+    onImportMoodbandUri: (Uri) -> Unit = {},
+    onHandleObserverUri: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -411,6 +444,19 @@ fun SettingsScreen(
 
     var timePickerTargetName by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingNotificationActionName by rememberSaveable { mutableStateOf<String?>(null) }
+    var showObserverLabelDialog by rememberSaveable { mutableStateOf(false) }
+    var showSeedConfigDialog by rememberSaveable { mutableStateOf(false) }
+    var showSwitchToObserverDialog by rememberSaveable { mutableStateOf(false) }
+    var showSingleDayIntakeChooser by rememberSaveable { mutableStateOf(false) }
+    var showPasteObsLinkDialog by rememberSaveable { mutableStateOf(false) }
+
+    val importFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            onImportMoodbandUri(uri)
+        }
+    }
 
     val deniedMessage = stringResource(R.string.settings_notif_denied)
     val openSettingsLabel = stringResource(R.string.action_open_settings)
@@ -899,6 +945,184 @@ fun SettingsScreen(
                 }
             }
 
+            // 3b. Observer Check-in (Pass-the-Phone)
+            item(key = "observer_section") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.PeopleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.settings_observer_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    stringResource(R.string.settings_observer_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = prefs.passThePhoneObserverEnabled,
+                                onCheckedChange = { viewModel.setPassThePhoneObserverEnabled(it) },
+                                modifier = Modifier.testTag("settings_observer_toggle"),
+                            )
+                        }
+                        if (prefs.passThePhoneObserverEnabled) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            HorizontalDivider()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showObserverLabelDialog = true }
+                                    .padding(vertical = 10.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.settings_observer_label_title),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Text(
+                                        text = prefs.passThePhoneObserverLabel.ifBlank {
+                                            stringResource(R.string.settings_observer_label_default)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                            }
+                            HorizontalDivider()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onNavigateToObserverIndicators)
+                                    .padding(vertical = 10.dp)
+                                    .testTag("settings_observer_indicators_row"),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.settings_observer_indicators_title),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Text(
+                                        text = if (prefs.passThePhoneIndicators.isEmpty()) {
+                                            stringResource(R.string.settings_indicators_none_enabled)
+                                        } else {
+                                            stringResource(
+                                                R.string.settings_indicators_active_count,
+                                                prefs.passThePhoneIndicators.size,
+                                                OrthogonalIndicator.entries.size,
+                                            )
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showSeedConfigDialog = true }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Outlined.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.settings_share_seed_config_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    stringResource(R.string.settings_share_seed_config_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                        HorizontalDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { importFileLauncher.launch(arrayOf("*/*")) }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Outlined.FileUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.settings_import_moodband_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    stringResource(R.string.settings_import_moodband_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                        HorizontalDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showSingleDayIntakeChooser = true }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.settings_scan_single_day_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    stringResource(R.string.settings_scan_single_day_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                        HorizontalDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showSwitchToObserverDialog = true }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Outlined.SwapHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.settings_switch_to_observer_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    stringResource(R.string.settings_switch_to_observer_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                    }
+                }
+            }
+
             // 4. Orthogonal Indicators, Medications & Export Navigation Rows
             item(key = "meds_and_export") {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -1042,6 +1266,118 @@ fun SettingsScreen(
                     ActiveTimePickerTarget.SLEEP_REMINDER -> viewModel.setSleepReminderTime(hour, minute)
                 }
                 timePickerTargetName = null
+            },
+        )
+    }
+
+    if (showObserverLabelDialog) {
+        var draftLabel by rememberSaveable(prefs.passThePhoneObserverLabel) {
+            mutableStateOf(prefs.passThePhoneObserverLabel)
+        }
+        AlertDialog(
+            onDismissRequest = { showObserverLabelDialog = false },
+            title = { Text(stringResource(R.string.settings_observer_label_dialog_title)) },
+            text = {
+                OutlinedTextField(
+                    value = draftLabel,
+                    onValueChange = { draftLabel = it.take(32) },
+                    label = { Text(stringResource(R.string.settings_observer_label_title)) },
+                    placeholder = { Text(stringResource(R.string.observer_default_label)) },
+                    singleLine = true,
+                    supportingText = { Text(stringResource(R.string.settings_observer_label_dialog_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.setPassThePhoneObserverLabel(draftLabel)
+                        showObserverLabelDialog = false
+                    },
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showObserverLabelDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showSeedConfigDialog) {
+        SeedConfigShareDialog(
+            prefs = prefs,
+            onDismiss = { showSeedConfigDialog = false },
+            onCustomizeIndicators = onNavigateToObserverIndicators,
+        )
+    }
+
+    if (showSwitchToObserverDialog) {
+        AlertDialog(
+            onDismissRequest = { showSwitchToObserverDialog = false },
+            title = { Text(stringResource(R.string.settings_switch_to_observer_dialog_title)) },
+            text = { Text(stringResource(R.string.settings_switch_to_observer_dialog_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSwitchToObserverDialog = false
+                        viewModel.switchToStandaloneObserverMode()
+                    },
+                ) {
+                    Text(stringResource(R.string.action_switch))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSwitchToObserverDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showSingleDayIntakeChooser) {
+        AlertDialog(
+            onDismissRequest = { showSingleDayIntakeChooser = false },
+            title = { Text(stringResource(R.string.settings_scan_single_day_dialog_title)) },
+            text = { Text(stringResource(R.string.settings_scan_single_day_dialog_body)) },
+            confirmButton = {
+                Button(onClick = {
+                    showSingleDayIntakeChooser = false
+                    QrCodeHelper.launchQrCodeScanner(
+                        context = context,
+                        onScanned = onHandleObserverUri,
+                        onError = { msg ->
+                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                        },
+                    )
+                }) {
+                    Text(stringResource(R.string.pairing_scan_short))
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { showSingleDayIntakeChooser = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                    TextButton(onClick = {
+                        showSingleDayIntakeChooser = false
+                        showPasteObsLinkDialog = true
+                    }) {
+                        Text(stringResource(R.string.pairing_paste_short))
+                    }
+                }
+            },
+        )
+    }
+
+    if (showPasteObsLinkDialog) {
+        PasteObserverLinkDialog(
+            onDismiss = { showPasteObsLinkDialog = false },
+            onSubmit = { link ->
+                showPasteObsLinkDialog = false
+                onHandleObserverUri(link)
             },
         )
     }

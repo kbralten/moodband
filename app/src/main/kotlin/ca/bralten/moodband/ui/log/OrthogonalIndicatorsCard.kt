@@ -59,8 +59,9 @@ fun OrthogonalIndicatorsCard(
     enabledIndicators: Set<OrthogonalIndicator>,
     scores: Map<OrthogonalIndicator, Int>,
     onScoreChange: (OrthogonalIndicator, Int) -> Unit,
-    onManageIndicators: () -> Unit,
+    onManageIndicators: () -> Unit = {},
     modifier: Modifier = Modifier,
+    showManageAction: Boolean = true,
 ) {
     val upwardIndicators = indicators.filter { it.polarity == IndicatorPolarity.UPWARD }
     val downwardIndicators = indicators.filter { it.polarity == IndicatorPolarity.DOWNWARD }
@@ -86,8 +87,10 @@ fun OrthogonalIndicatorsCard(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onManageIndicators) {
-                    Text(stringResource(R.string.action_manage))
+                if (showManageAction) {
+                    TextButton(onClick = onManageIndicators) {
+                        Text(stringResource(R.string.action_manage))
+                    }
                 }
             }
 

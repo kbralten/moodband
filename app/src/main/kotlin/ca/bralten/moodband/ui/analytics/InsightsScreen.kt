@@ -19,8 +19,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,11 +44,14 @@ import androidx.lifecycle.viewModelScope
 import ca.bralten.moodband.R
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
+import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.analytics.AnalyticsCalculator
 import ca.bralten.moodband.domain.model.AnalyticsSummary
 import ca.bralten.moodband.domain.model.AnalyticsWindow
 import ca.bralten.moodband.domain.model.ChartDayPoint
 import ca.bralten.moodband.domain.model.IndicatorPolarity
+import ca.bralten.moodband.domain.model.IndicatorTrackRow
+import ca.bralten.moodband.domain.model.ObserverDivergenceSummary
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.ui.charts.MoodBandTimelineChart
@@ -56,32 +61,57 @@ import java.time.Clock
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 data class InsightsUiState(
     val selectedWindow: AnalyticsWindow = AnalyticsWindow.DAYS_30,
     val showSleep: Boolean = true,
     val enabledIndicators: List<OrthogonalIndicator> = emptyList(),
+    val indicatorRows: List<IndicatorTrackRow> = emptyList(),
     val chartPoints: List<ChartDayPoint> = emptyList(),
     val summary: AnalyticsSummary = AnalyticsCalculator.summarize(emptyList()),
+    val hasAnyObserverData: Boolean = false,
+    val showObserverOverlay: Boolean = true,
+    val divergenceSummary: ObserverDivergenceSummary = ObserverDivergenceSummary(),
+    val hasUnknownObserverIndicators: Boolean = false,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class InsightsViewModel(
     moodLogRepository: MoodLogRepository,
-    preferencesRepository: UserPreferencesRepository,
+    private val preferencesRepository: UserPreferencesRepository,
+    observerLogRepository: ObserverLogRepository? = null,
     private val clock: Clock,
 ) : ViewModel() {
     private val selectedWindow = MutableStateFlow(AnalyticsWindow.DAYS_30)
 
+    private val observerLogsFlow = preferencesRepository.preferences
+        .map { it.localSubjectId }
+        .distinctUntilChanged()
+        .flatMapLatest { subjectId ->
+            if (observerLogRepository == null || subjectId.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                observerLogRepository.observeAllLogsForSubject(subjectId)
+            }
+        }
+
     val uiState: StateFlow<InsightsUiState> = combine(
         selectedWindow,
         moodLogRepository.observeAllLogs(),
+        observerLogsFlow,
         preferencesRepository.preferences,
-    ) { window, allLogs, prefs ->
+    ) { window, allLogs, allObserverLogs, prefs ->
         val today = LocalDate.now(clock)
         val filtered = if (window.daysBack == null) {
             allLogs
@@ -89,16 +119,45 @@ class InsightsViewModel(
             val cutoffDate = today.minusDays(window.daysBack - 1)
             allLogs.filter { !it.date.isBefore(cutoffDate) && !it.date.isAfter(today) }
         }
+        val filteredObserver = if (window.daysBack == null) {
+            allObserverLogs
+        } else {
+            val cutoffDate = today.minusDays(window.daysBack - 1)
+            allObserverLogs.filter { !it.date.isBefore(cutoffDate) && !it.date.isAfter(today) }
+        }
+        val hasAnyObserver = filteredObserver.isNotEmpty()
+        val showObserver = prefs.showObserverOverlayOnCharts && hasAnyObserver
         val summary = AnalyticsCalculator.summarize(filtered)
         val displayedIndicators = OrthogonalIndicator.ordered(
             prefs.enabledIndicators + summary.indicatorIncidences.keys,
         )
+        val indicatorRows = AnalyticsCalculator.buildIndicatorTrackRows(
+            primaryEnabled = prefs.enabledIndicators,
+            primaryLogs = filtered,
+            observerLogs = filteredObserver,
+            includeObserver = showObserver,
+        )
+        val divergence = AnalyticsCalculator.summarizeObserverDivergence(
+            entries = filtered,
+            observerEntries = filteredObserver,
+            primaryEnabledIndicators = prefs.enabledIndicators,
+            observerEnabledIndicators = prefs.passThePhoneIndicators,
+        )
+        val hasUnknown = filteredObserver.any { it.hasUnknownIndicators }
         InsightsUiState(
             selectedWindow = window,
             showSleep = prefs.sleepTrackingMode != SleepTrackingMode.DISABLED,
             enabledIndicators = displayedIndicators,
-            chartPoints = AnalyticsCalculator.toChartPoints(filtered),
+            indicatorRows = indicatorRows,
+            chartPoints = AnalyticsCalculator.toChartPoints(
+                entries = filtered,
+                observerEntries = if (showObserver) filteredObserver else emptyList(),
+            ),
             summary = summary,
+            hasAnyObserverData = hasAnyObserver,
+            showObserverOverlay = prefs.showObserverOverlayOnCharts,
+            divergenceSummary = divergence,
+            hasUnknownObserverIndicators = hasUnknown,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InsightsUiState())
 
@@ -106,14 +165,26 @@ class InsightsViewModel(
         selectedWindow.value = window
     }
 
+    fun setShowObserverOverlay(show: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setShowObserverOverlayOnCharts(show)
+        }
+    }
+
     class Factory(
         private val moodLogRepository: MoodLogRepository,
         private val preferencesRepository: UserPreferencesRepository,
+        private val observerLogRepository: ObserverLogRepository? = null,
         private val clock: Clock,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return InsightsViewModel(moodLogRepository, preferencesRepository, clock) as T
+            return InsightsViewModel(
+                moodLogRepository = moodLogRepository,
+                preferencesRepository = preferencesRepository,
+                observerLogRepository = observerLogRepository,
+                clock = clock,
+            ) as T
         }
     }
 }
@@ -146,6 +217,41 @@ fun InsightsScreen(
                         label = { Text(window.label) },
                     )
                 }
+                if (state.hasAnyObserverData) {
+                    FilterChip(
+                        selected = state.showObserverOverlay,
+                        onClick = { viewModel.setShowObserverOverlay(!state.showObserverOverlay) },
+                        label = { Text(stringResource(R.string.insights_show_observer_chip)) },
+                    )
+                }
+            }
+        }
+
+        if (state.hasUnknownObserverIndicators) {
+            item(key = "observer_unknown_banner") {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = stringResource(R.string.observer_unknown_indicators_banner),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
             }
         }
 
@@ -166,6 +272,8 @@ fun InsightsScreen(
                         points = state.chartPoints,
                         showSleepSubplot = state.showSleep,
                         activeIndicators = state.enabledIndicators,
+                        indicatorRows = state.indicatorRows,
+                        showObserver = state.showObserverOverlay && state.hasAnyObserverData,
                     )
                 }
             }
@@ -235,6 +343,10 @@ fun InsightsScreen(
                         indicators = state.enabledIndicators,
                         summary = summary,
                     )
+                }
+
+                if (state.showObserverOverlay && state.divergenceSummary.observerDays > 0) {
+                    ObserverDivergenceSummaryCard(divergence = state.divergenceSummary)
                 }
             }
         }
@@ -467,5 +579,93 @@ private fun IndicatorIncidenceSummaryRow(
                     MaterialTheme.colorScheme.error
             },
         )
+    }
+}
+
+@Composable
+private fun ObserverDivergenceSummaryCard(
+    divergence: ObserverDivergenceSummary,
+) {
+    val palette = LocalChartPalette.current
+    val locale = Locale.getDefault()
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(14.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.insights_observer_card_title),
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.observerAccent,
+            )
+            Text(
+                text = stringResource(
+                    R.string.insights_observer_days_headline,
+                    divergence.observerDays,
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.observerAccent,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.insights_observer_mean_mood),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = divergence.meanObserverBaselineMood?.let { String.format(locale, "%.1f", it) } ?: "—",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.insights_observer_mean_diff),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val signedText = divergence.meanSignedDiffSelfMinusObserver?.let { diff ->
+                        val prefix = if (diff > 0) "+" else ""
+                        "$prefix${String.format(locale, "%.1f", diff)}"
+                    } ?: "—"
+                    Text(
+                        text = signedText,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            HorizontalDivider()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = stringResource(R.string.insights_observer_mood_gaps, divergence.notableMoodGapDays),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (divergence.notableMoodGapDays > 0) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = stringResource(R.string.insights_observer_ind_gaps, divergence.notableIndicatorGapDays),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (divergence.notableIndicatorGapDays > 0) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
     }
 }

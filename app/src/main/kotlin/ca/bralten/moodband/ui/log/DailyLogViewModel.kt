@@ -14,10 +14,12 @@ import ca.bralten.moodband.data.health.SleepFetchResult
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MedicationRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
+import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PreviouslyLoggedMedication
 import ca.bralten.moodband.domain.model.SleepSource
@@ -28,6 +30,7 @@ import ca.bralten.moodband.domain.time.EffectiveDateResolver
 import java.time.Clock
 import java.time.LocalDate
 import java.time.ZonedDateTime
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,7 +39,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -68,6 +75,8 @@ data class DailyLogUiState(
     val isSaving: Boolean = false,
     val scrollToSleepTrigger: Int = 0,
     val sleepSyncVersion: Int = 0,
+    val observerEntry: ObserverLog? = null,
+    val hasAnyUnknownObserverIndicators: Boolean = false,
 ) {
     val canSave: Boolean
         get() = isDirty || (!hasExistingEntry && (
@@ -80,8 +89,10 @@ data class DailyLogUiState(
             ))
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class DailyLogViewModel(
     private val moodLogRepository: MoodLogRepository,
+    private val observerLogRepository: ObserverLogRepository? = null,
     private val medicationRepository: MedicationRepository,
     private val preferencesRepository: UserPreferencesRepository,
     private val healthConnectRepository: HealthConnectSleepRepository,
@@ -177,6 +188,42 @@ class DailyLogViewModel(
                         )
                     }
                 }
+            }
+        }
+
+        if (observerLogRepository != null) {
+            viewModelScope.launch {
+                combine(
+                    _uiState.map { it.selectedDate }.distinctUntilChanged(),
+                    preferencesRepository.preferences.map { it.localSubjectId }.distinctUntilChanged(),
+                ) { date, subjectId -> date to subjectId }
+                    .flatMapLatest { (date, subjectId) ->
+                        if (subjectId.isBlank()) {
+                            flowOf(emptyList())
+                        } else {
+                            observerLogRepository.observeLogsForSubjectOnDate(subjectId, date)
+                        }
+                    }
+                    .collect { observerLogs ->
+                        val latest = ObserverLogRepository.selectLatestPerDate(observerLogs)[_uiState.value.selectedDate]
+                        _uiState.update { it.copy(observerEntry = latest) }
+                    }
+            }
+
+            viewModelScope.launch {
+                preferencesRepository.preferences
+                    .map { it.localSubjectId }
+                    .distinctUntilChanged()
+                    .flatMapLatest { subjectId ->
+                        if (subjectId.isBlank()) {
+                            flowOf(false)
+                        } else {
+                            observerLogRepository.observeHasUnknownIndicators(subjectId)
+                        }
+                    }
+                    .collect { hasUnknown ->
+                        _uiState.update { it.copy(hasAnyUnknownObserverIndicators = hasUnknown) }
+                    }
             }
         }
     }
@@ -589,8 +636,21 @@ class DailyLogViewModel(
         loadDate(_uiState.value.selectedDate)
     }
 
+    fun deleteObserverEntry(entry: ObserverLog) {
+        val repo = observerLogRepository ?: return
+        viewModelScope.launch {
+            repo.deleteObserverLog(
+                date = entry.date,
+                subjectId = entry.subjectId,
+                observerId = entry.observerId,
+            )
+            _events.tryEmit("Observer rating deleted for ${entry.date}")
+        }
+    }
+
     class Factory(
         private val moodLogRepository: MoodLogRepository,
+        private val observerLogRepository: ObserverLogRepository? = null,
         private val medicationRepository: MedicationRepository,
         private val preferencesRepository: UserPreferencesRepository,
         private val healthConnectRepository: HealthConnectSleepRepository,
@@ -608,6 +668,7 @@ class DailyLogViewModel(
             }
             return DailyLogViewModel(
                 moodLogRepository = moodLogRepository,
+                observerLogRepository = observerLogRepository,
                 medicationRepository = medicationRepository,
                 preferencesRepository = preferencesRepository,
                 healthConnectRepository = healthConnectRepository,

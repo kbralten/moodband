@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PdfExportRange
 import ca.bralten.moodband.domain.model.SleepSource
@@ -97,6 +98,80 @@ class PdfReportGeneratorTest {
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     assertTrue(bitmap.width > 0 && bitmap.height > 0)
                     bitmap.recycle()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun generatesPdfWithPairedAndObserverOnlyDaysAndOmitsUnknownIndicators() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val generator = PdfReportGenerator(context)
+
+        val d1 = LocalDate.of(2026, 12, 1)
+        val d2 = LocalDate.of(2026, 12, 2) // Observer-only
+        val entries = listOf(
+            DailyLog(
+                date = d1,
+                baselineMood = 50,
+                transientHigh = 60,
+                transientLow = 44,
+                dailyNote = "Felt mostly steady.",
+                sleepMinutes = 420,
+                sleepSource = SleepSource.MANUAL,
+                sleepNote = "",
+                indicatorScores = mapOf(OrthogonalIndicator.IRRITABILITY to 0),
+            ),
+        )
+        val observerEntries = listOf(
+            ObserverLog(
+                date = d1,
+                subjectId = "s1",
+                observerId = "o1",
+                observerLabel = "Partner",
+                baselineMood = 66,
+                transientHigh = 75,
+                transientLow = null,
+                note = "Seemed edgy after lunch",
+                indicatorScores = mapOf(
+                    OrthogonalIndicator.IRRITABILITY to 2,
+                    OrthogonalIndicator.PRESSURED_SPEECH to 2,
+                ),
+                unknownIndicatorScores = mapOf("future_ind_v9" to 3),
+            ),
+            ObserverLog(
+                date = d2,
+                subjectId = "s1",
+                observerId = "o1",
+                observerLabel = "Partner",
+                baselineMood = 62,
+                transientHigh = null,
+                transientLow = null,
+                note = "Observer-only note",
+            ),
+        )
+
+        val result = generator.generateReport(
+            range = PdfExportRange.AllTime,
+            entries = entries,
+            includeSleep = true,
+            activeIndicators = listOf(OrthogonalIndicator.IRRITABILITY),
+            observerEntries = observerEntries,
+            includeObserver = true,
+        )
+
+        assertTrue(result.file.exists())
+        assertTrue(result.pageCount >= 2)
+        ParcelFileDescriptor.open(result.file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+            PdfRenderer(pfd).use { renderer ->
+                assertTrue(renderer.pageCount >= 2)
+                for (i in 0 until renderer.pageCount) {
+                    renderer.openPage(i).use { page ->
+                        val bitmap = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        assertTrue(bitmap.width > 0 && bitmap.height > 0)
+                        bitmap.recycle()
+                    }
                 }
             }
         }

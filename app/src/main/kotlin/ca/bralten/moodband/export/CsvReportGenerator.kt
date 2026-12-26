@@ -3,8 +3,10 @@ package ca.bralten.moodband.export
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
+import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PdfExportRange
 import ca.bralten.moodband.domain.model.SleepSource
@@ -27,6 +29,8 @@ class CsvReportGenerator(
         entries: List<DailyLog>,
         includeSleep: Boolean,
         activeIndicators: List<OrthogonalIndicator> = emptyList(),
+        observerEntries: List<ObserverLog> = emptyList(),
+        includeObserver: Boolean = true,
     ): GeneratedCsvResult = withContext(Dispatchers.IO) {
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val slug = when (range) {
@@ -39,6 +43,8 @@ class CsvReportGenerator(
             entries = entries,
             includeSleep = includeSleep,
             activeIndicators = activeIndicators,
+            observerEntries = observerEntries,
+            includeObserver = includeObserver,
         )
         outputFile.writeText(content, Charsets.UTF_8)
         val uri = FileProvider.getUriForFile(
@@ -46,10 +52,15 @@ class CsvReportGenerator(
             "${context.packageName}.fileprovider",
             outputFile,
         )
+        val rowCount = if (includeObserver && observerEntries.isNotEmpty()) {
+            (entries.map { it.date } + observerEntries.map { it.date }).toSet().size
+        } else {
+            entries.size
+        }
         GeneratedCsvResult(
             file = outputFile,
             contentUri = uri,
-            rowCount = entries.size,
+            rowCount = rowCount,
         )
     }
 
@@ -58,13 +69,31 @@ class CsvReportGenerator(
             entries: List<DailyLog>,
             includeSleep: Boolean,
             activeIndicators: List<OrthogonalIndicator> = emptyList(),
+            observerEntries: List<ObserverLog> = emptyList(),
+            includeObserver: Boolean = true,
         ): String {
-            val sortedEntries = entries.sortedBy { it.date }
+            val primaryByDate = entries.associateBy { it.date }
+            val observerByDate = if (includeObserver) {
+                ObserverLogRepository.selectLatestPerDate(observerEntries)
+            } else {
+                emptyMap()
+            }
+            val hasObserver = observerByDate.isNotEmpty()
+            val allDates = (primaryByDate.keys + observerByDate.keys).sorted()
             val reportIndicators = OrthogonalIndicator.ordered(
-                activeIndicators + sortedEntries.flatMap { entry ->
+                activeIndicators + entries.flatMap { entry ->
                     entry.indicatorScores.filterValues { it >= 1 }.keys
                 },
             )
+            val observerIndicators = if (hasObserver) {
+                OrthogonalIndicator.ordered(
+                    observerByDate.values.flatMap { obs ->
+                        obs.indicatorScores.filterValues { it >= 1 }.keys
+                    },
+                )
+            } else {
+                emptyList()
+            }
 
             val headers = buildList {
                 add("date")
@@ -90,19 +119,31 @@ class CsvReportGenerator(
                     }
                 }
                 add("daily_note")
+                if (hasObserver) {
+                    add("observer_label")
+                    add("observer_baseline_mood")
+                    add("observer_transient_high")
+                    add("observer_transient_low")
+                    for (indicator in observerIndicators) {
+                        add("observer_indicator_${indicator.name.lowercase(Locale.US)}")
+                    }
+                    add("observer_note")
+                }
             }
 
             val builder = StringBuilder()
             builder.append(headers.joinToString(",") { escapeCsvField(it) }).append("\r\n")
 
-            for (entry in sortedEntries) {
-                val scheduledLogs = entry.medicationLogs.filter { it.doseType == DoseType.SCHEDULED }
+            for (date in allDates) {
+                val entry = primaryByDate[date]
+                val observer = observerByDate[date]
+                val scheduledLogs = entry?.medicationLogs?.filter { it.doseType == DoseType.SCHEDULED }.orEmpty()
                 val scheduledTaken = scheduledLogs.count { it.taken }
                 val scheduledTotal = scheduledLogs.size
-                val prnEvents = entry.medicationLogs
-                    .filter { it.doseType == DoseType.PRN }
-                    .sumOf { it.prnDoseCount }
-                val medicationsSnapshot = entry.medicationLogs.joinToString("; ") { med ->
+                val prnEvents = entry?.medicationLogs
+                    ?.filter { it.doseType == DoseType.PRN }
+                    ?.sumOf { it.prnDoseCount } ?: 0
+                val medicationsSnapshot = entry?.medicationLogs?.joinToString("; ") { med ->
                     val doseStr = formatDose(med.totalDose, med.unitSnapshot)
                     when (med.doseType) {
                         DoseType.SCHEDULED -> {
@@ -116,38 +157,66 @@ class CsvReportGenerator(
                             "${med.medicationNameSnapshot} PRN: $doseStr$countTag$notePart"
                         }
                     }
-                }
+                }.orEmpty()
 
                 val row = buildList {
-                    add(entry.date.toString())
-                    add(entry.baselineMood?.toString() ?: "")
-                    add(entry.transientHigh?.toString() ?: "")
-                    add(entry.transientLow?.toString() ?: "")
+                    add(date.toString())
+                    add(entry?.baselineMood?.toString() ?: "")
+                    add(entry?.transientHigh?.toString() ?: "")
+                    add(entry?.transientLow?.toString() ?: "")
                     if (includeSleep) {
-                        add(entry.sleepMinutes?.toString() ?: "")
+                        add(entry?.sleepMinutes?.toString() ?: "")
                         add(
-                            if (entry.sleepMinutes != null || entry.sleepSource != SleepSource.NONE) {
+                            if (entry != null && (entry.sleepMinutes != null || entry.sleepSource != SleepSource.NONE)) {
                                 entry.sleepSource.name
                             } else {
                                 ""
                             },
                         )
-                        add(entry.sleepDeepMinutes?.toString() ?: "")
-                        add(entry.sleepRemMinutes?.toString() ?: "")
-                        add(entry.sleepLightMinutes?.toString() ?: "")
-                        add(entry.sleepNote)
+                        add(entry?.sleepDeepMinutes?.toString() ?: "")
+                        add(entry?.sleepRemMinutes?.toString() ?: "")
+                        add(entry?.sleepLightMinutes?.toString() ?: "")
+                        add(entry?.sleepNote.orEmpty())
                     }
-                    add(scheduledTaken.toString())
-                    add(scheduledTotal.toString())
-                    add(prnEvents.toString())
+                    add(if (entry != null) scheduledTaken.toString() else "")
+                    add(if (entry != null) scheduledTotal.toString() else "")
+                    add(if (entry != null) prnEvents.toString() else "")
                     add(medicationsSnapshot)
                     if (reportIndicators.isNotEmpty()) {
-                        add(OrthogonalIndicator.isMixedStateDay(entry.indicatorScores).toString())
+                        add(
+                            if (entry != null) {
+                                OrthogonalIndicator.isMixedStateDay(entry.indicatorScores).toString()
+                            } else {
+                                ""
+                            },
+                        )
                         for (indicator in reportIndicators) {
-                            add((entry.indicatorScores[indicator] ?: 0).toString())
+                            add(
+                                if (entry != null) {
+                                    (entry.indicatorScores[indicator] ?: 0).toString()
+                                } else {
+                                    ""
+                                },
+                            )
                         }
                     }
-                    add(entry.dailyNote)
+                    add(entry?.dailyNote.orEmpty())
+                    if (hasObserver) {
+                        add(observer?.resolvedLabel.orEmpty())
+                        add(observer?.baselineMood?.toString() ?: "")
+                        add(observer?.transientHigh?.toString() ?: "")
+                        add(observer?.transientLow?.toString() ?: "")
+                        for (indicator in observerIndicators) {
+                            add(
+                                if (observer != null) {
+                                    (observer.indicatorScores[indicator] ?: 0).toString()
+                                } else {
+                                    ""
+                                },
+                            )
+                        }
+                        add(observer?.note.orEmpty())
+                    }
                 }
 
                 builder.append(row.joinToString(",") { escapeCsvField(it) }).append("\r\n")

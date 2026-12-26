@@ -7,12 +7,17 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import ca.bralten.moodband.data.exchange.MoodbandFileCodec
+import ca.bralten.moodband.data.exchange.SingleDayObsCodec
+import ca.bralten.moodband.data.exchange.SingleDayObsParseResult
 import ca.bralten.moodband.data.repository.MedicationRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
+import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
 import java.time.Clock
@@ -260,7 +265,11 @@ class MoodbandDatabaseTest {
             helper.writableDatabase.close()
 
             val migratedDb = Room.databaseBuilder(context, MoodbandDatabase::class.java, dbName)
-                .addMigrations(MoodbandDatabase.MIGRATION_1_2, MoodbandDatabase.MIGRATION_2_3)
+                .addMigrations(
+                    MoodbandDatabase.MIGRATION_1_2,
+                    MoodbandDatabase.MIGRATION_2_3,
+                    MoodbandDatabase.MIGRATION_3_4,
+                )
                 .allowMainThreadQueries()
                 .build()
             try {
@@ -336,7 +345,11 @@ class MoodbandDatabaseTest {
             helper.writableDatabase.close()
 
             val migratedDb = Room.databaseBuilder(context, MoodbandDatabase::class.java, dbName)
-                .addMigrations(MoodbandDatabase.MIGRATION_1_2, MoodbandDatabase.MIGRATION_2_3)
+                .addMigrations(
+                    MoodbandDatabase.MIGRATION_1_2,
+                    MoodbandDatabase.MIGRATION_2_3,
+                    MoodbandDatabase.MIGRATION_3_4,
+                )
                 .allowMainThreadQueries()
                 .build()
             try {
@@ -406,5 +419,329 @@ class MoodbandDatabaseTest {
         assertNull(manualLoaded.sleepRemMinutes)
         assertNull(manualLoaded.sleepLightMinutes)
         assertNull(manualLoaded.sleepDeepMinutes)
+    }
+
+    @Test
+    fun migration3To4PreservesExistingDataAndSupportsObserverEntries() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_3_4_test_${System.nanoTime()}.db"
+        try {
+            val helper = FrameworkSQLiteOpenHelperFactory().create(
+                SupportSQLiteOpenHelper.Configuration.builder(context)
+                    .name(dbName)
+                    .callback(
+                        object : SupportSQLiteOpenHelper.Callback(3) {
+                            override fun onCreate(db: SupportSQLiteDatabase) {
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_entries` (`date` TEXT NOT NULL, `baselineMood` INTEGER, `transientHigh` INTEGER, `transientLow` INTEGER, `dailyNote` TEXT NOT NULL, `sleepMinutes` INTEGER, `sleepSource` TEXT NOT NULL, `sleepNote` TEXT NOT NULL, `sleepRemMinutes` INTEGER, `sleepLightMinutes` INTEGER, `sleepDeepMinutes` INTEGER, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`date`))",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `medication_masters` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `unit` TEXT NOT NULL, `isScheduled` INTEGER NOT NULL, `scheduledDefaultDose` REAL, `scheduledDefaultNote` TEXT NOT NULL, `isPrn` INTEGER NOT NULL, `prnSingleDose` REAL, `sortOrder` INTEGER NOT NULL, `isArchived` INTEGER NOT NULL)",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_medication_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `entryDate` TEXT NOT NULL, `masterMedicationId` INTEGER, `medicationNameSnapshot` TEXT NOT NULL, `unitSnapshot` TEXT NOT NULL, `doseType` TEXT NOT NULL, `taken` INTEGER NOT NULL, `totalDose` REAL NOT NULL, `prnDoseCount` INTEGER NOT NULL, `timingNote` TEXT NOT NULL, FOREIGN KEY(`entryDate`) REFERENCES `daily_entries`(`date`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_daily_medication_logs_entryDate` ON `daily_medication_logs` (`entryDate`)",
+                                )
+                                db.execSQL(
+                                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_daily_medication_logs_entryDate_masterMedicationId_doseType` ON `daily_medication_logs` (`entryDate`, `masterMedicationId`, `doseType`)",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_indicator_logs` (`entryDate` TEXT NOT NULL, `indicatorId` TEXT NOT NULL, `severity` INTEGER NOT NULL, PRIMARY KEY(`entryDate`, `indicatorId`), FOREIGN KEY(`entryDate`) REFERENCES `daily_entries`(`date`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_daily_indicator_logs_entryDate` ON `daily_indicator_logs` (`entryDate`)",
+                                )
+                                db.execSQL(
+                                    "INSERT INTO `daily_entries` VALUES ('2026-12-20', 52, NULL, NULL, 'Before v4 migration', 440, 'HEALTH_CONNECT', '', 90, 250, 100, 1000, 1000)",
+                                )
+                            }
+
+                            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                        },
+                    )
+                    .build(),
+            )
+            helper.writableDatabase.close()
+
+            val migratedDb = Room.databaseBuilder(context, MoodbandDatabase::class.java, dbName)
+                .addMigrations(
+                    MoodbandDatabase.MIGRATION_1_2,
+                    MoodbandDatabase.MIGRATION_2_3,
+                    MoodbandDatabase.MIGRATION_3_4,
+                )
+                .allowMainThreadQueries()
+                .build()
+            try {
+                val migratedMoodRepo = MoodLogRepository(migratedDb.dailyLogDao(), fixedClock)
+                val migratedObsRepo = ObserverLogRepository(migratedDb.observerLogDao(), fixedClock)
+
+                val existing = migratedMoodRepo.getLogForDate(LocalDate.of(2026, 12, 20))!!
+                assertEquals(52, existing.baselineMood)
+                assertEquals(90, existing.sleepRemMinutes)
+
+                val subjectId = "subj-uuid-1"
+                val obsPassId = "obs-pass-uuid"
+                val obsStandaloneId = "obs-standalone-uuid"
+                // Observer-only date (no row in daily_entries)
+                val obsOnlyDate = LocalDate.of(2026, 12, 21)
+
+                migratedObsRepo.saveObserverLog(
+                    ObserverLog(
+                        date = obsOnlyDate,
+                        subjectId = subjectId,
+                        observerId = obsPassId,
+                        observerLabel = "Partner",
+                        baselineMood = 66,
+                        transientHigh = 74,
+                        transientLow = null,
+                        note = "Fast talking at dinner",
+                        indicatorScores = mapOf(OrthogonalIndicator.PRESSURED_SPEECH to 2),
+                        unknownIndicatorScores = mapOf("future_indicator_v9" to 3),
+                    ),
+                    isLocalPassThePhone = true,
+                )
+                migratedObsRepo.saveObserverLog(
+                    ObserverLog(
+                        date = obsOnlyDate,
+                        subjectId = subjectId,
+                        observerId = obsStandaloneId,
+                        observerLabel = "Alex",
+                        baselineMood = 62,
+                        transientHigh = null,
+                        transientLow = null,
+                        note = "Separate observer record",
+                        indicatorScores = mapOf(OrthogonalIndicator.IRRITABILITY to 1),
+                    ),
+                    isLocalPassThePhone = false,
+                )
+
+                val allForDay = migratedObsRepo.observeLogsForSubjectOnDate(subjectId, obsOnlyDate).first()
+                assertEquals(2, allForDay.size)
+
+                val passLoaded = migratedObsRepo.getLog(obsOnlyDate, subjectId, obsPassId)!!
+                assertEquals(66, passLoaded.baselineMood)
+                assertEquals(mapOf(OrthogonalIndicator.PRESSURED_SPEECH to 2), passLoaded.indicatorScores)
+                assertEquals(mapOf("future_indicator_v9" to 3), passLoaded.unknownIndicatorScores)
+                assertEquals(true, migratedObsRepo.observeHasUnknownIndicators(subjectId).first())
+
+                // Deleting pass-the-phone entry cascades its indicator rows without affecting standalone entry
+                migratedObsRepo.deleteObserverLog(obsOnlyDate, subjectId, obsPassId)
+                assertNull(migratedObsRepo.getLog(obsOnlyDate, subjectId, obsPassId))
+                assertNotNull(migratedObsRepo.getLog(obsOnlyDate, subjectId, obsStandaloneId))
+                assertEquals(false, migratedObsRepo.observeHasUnknownIndicators(subjectId).first())
+
+                val cursor = migratedDb.openHelper.readableDatabase.query(
+                    "SELECT COUNT(*) FROM observer_indicator_logs WHERE observerId = ?",
+                    arrayOf(obsPassId),
+                )
+                cursor.use {
+                    it.moveToFirst()
+                    assertEquals(0, it.getInt(0))
+                }
+            } finally {
+                migratedDb.close()
+            }
+        } finally {
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun importObserverBatchIsIdempotentAndPreservesSeparateObserverIds() = runBlocking {
+        val obsRepo = ObserverLogRepository(db.observerLogDao(), fixedClock)
+        val subjectId = "subj-local"
+        val passId = "obs-pass"
+        val standaloneId = "obs-standalone"
+        val d1 = LocalDate.of(2026, 12, 10)
+        val d2 = LocalDate.of(2026, 12, 11)
+
+        // Seed a Pass-the-Phone entry on d1
+        obsRepo.saveObserverLog(
+            ObserverLog(
+                date = d1,
+                subjectId = subjectId,
+                observerId = passId,
+                observerLabel = "Pass",
+                baselineMood = 50,
+                transientHigh = null,
+                transientLow = null,
+                note = "Local couch check-in",
+            ),
+            isLocalPassThePhone = true,
+        )
+
+        val initialBatch = listOf(
+            ObserverLog(
+                date = d1,
+                subjectId = subjectId,
+                observerId = standaloneId,
+                observerLabel = "Partner",
+                baselineMood = 60,
+                transientHigh = null,
+                transientLow = null,
+                note = "v1",
+                indicatorScores = mapOf(OrthogonalIndicator.IRRITABILITY to 1),
+                unknownIndicatorScores = mapOf("future_ind_x" to 2),
+                createdAtEpochMillis = 1_000L,
+                updatedAtEpochMillis = 2_000L,
+            ),
+            ObserverLog(
+                date = d2,
+                subjectId = subjectId,
+                observerId = standaloneId,
+                observerLabel = "Partner",
+                baselineMood = 64,
+                transientHigh = null,
+                transientLow = null,
+                note = "d2 v1",
+                createdAtEpochMillis = 1_500L,
+                updatedAtEpochMillis = 2_500L,
+            ),
+        )
+
+        val first = obsRepo.importObserverBatch(subjectId, standaloneId, "Partner", initialBatch)
+        assertEquals(2, first.newCount)
+        assertEquals(0, first.updatedCount)
+        assertEquals(0, first.skippedCount)
+
+        // Re-importing identical batch skips all rows
+        val duplicate = obsRepo.importObserverBatch(subjectId, standaloneId, "Partner", initialBatch)
+        assertEquals(0, duplicate.newCount)
+        assertEquals(0, duplicate.updatedCount)
+        assertEquals(2, duplicate.skippedCount)
+
+        // Mixed batch: d1 is older (skipped), d2 is newer (updated)
+        val mixed = listOf(
+            initialBatch[0].copy(baselineMood = 40, note = "stale", updatedAtEpochMillis = 1_999L),
+            initialBatch[1].copy(baselineMood = 70, note = "d2 v2", updatedAtEpochMillis = 3_000L),
+        )
+        val third = obsRepo.importObserverBatch(subjectId, standaloneId, "Partner", mixed)
+        assertEquals(0, third.newCount)
+        assertEquals(1, third.updatedCount)
+        assertEquals(1, third.skippedCount)
+
+        val loadedD1 = obsRepo.getLog(d1, subjectId, standaloneId)!!
+        assertEquals(60, loadedD1.baselineMood)
+        assertEquals("v1", loadedD1.note)
+        assertEquals(mapOf("future_ind_x" to 2), loadedD1.unknownIndicatorScores)
+
+        val loadedD2 = obsRepo.getLog(d2, subjectId, standaloneId)!!
+        assertEquals(70, loadedD2.baselineMood)
+        assertEquals("d2 v2", loadedD2.note)
+
+        // Pass-the-Phone entry on d1 remained completely untouched
+        val passLoaded = obsRepo.getLog(d1, subjectId, passId)!!
+        assertEquals(50, passLoaded.baselineMood)
+        assertEquals("Local couch check-in", passLoaded.note)
+    }
+
+    @Test
+    fun singleDayObsImportAndBatchImportCoexistIdempotently() = runBlocking {
+        val obsRepo = ObserverLogRepository(db.observerLogDao(), fixedClock)
+        val subjectId = "subj-sync"
+        val observerId = "obs-partner"
+        val d1 = LocalDate.of(2026, 12, 20)
+        val d2 = LocalDate.of(2026, 12, 21)
+
+        // 1. Import Day 1 via single-day moodband://obs QR link
+        val qrV1 = SingleDayObsCodec.encode(
+            ObserverLog(
+                date = d1,
+                subjectId = subjectId,
+                observerId = observerId,
+                observerLabel = "Partner",
+                baselineMood = 62,
+                transientHigh = null,
+                transientLow = null,
+                note = "Quick QR share",
+                indicatorScores = mapOf(OrthogonalIndicator.IRRITABILITY to 2),
+                unknownIndicatorScores = mapOf("future_ind_z" to 1),
+                createdAtEpochMillis = 1_000L,
+                updatedAtEpochMillis = 2_000L,
+            ),
+        )
+        val parsedV1 = (SingleDayObsCodec.parse(qrV1) as SingleDayObsParseResult.Success).payload
+        val envV1 = SingleDayObsCodec.toBatchEnvelope(parsedV1)
+        val res1 = obsRepo.importObserverBatch(
+            targetSubjectId = subjectId,
+            observerId = envV1.observerId,
+            observerLabel = envV1.observerLabel,
+            incomingLogs = MoodbandFileCodec.toDomainLogs(envV1, subjectId),
+        )
+        assertEquals(1, res1.newCount)
+        assertEquals(0, res1.updatedCount)
+
+        // 2. Import overlapping batch (Day 1 unchanged -> skipped, Day 2 new -> inserted)
+        val res2 = obsRepo.importObserverBatch(
+            targetSubjectId = subjectId,
+            observerId = observerId,
+            observerLabel = "Partner",
+            incomingLogs = listOf(
+                ObserverLog(
+                    date = d1,
+                    subjectId = subjectId,
+                    observerId = observerId,
+                    observerLabel = "Partner",
+                    baselineMood = 62,
+                    transientHigh = null,
+                    transientLow = null,
+                    note = "Quick QR share",
+                    createdAtEpochMillis = 1_000L,
+                    updatedAtEpochMillis = 2_000L,
+                ),
+                ObserverLog(
+                    date = d2,
+                    subjectId = subjectId,
+                    observerId = observerId,
+                    observerLabel = "Partner",
+                    baselineMood = 55,
+                    transientHigh = null,
+                    transientLow = null,
+                    note = "Batch day 2",
+                    createdAtEpochMillis = 3_000L,
+                    updatedAtEpochMillis = 3_000L,
+                ),
+            ),
+        )
+        assertEquals(1, res2.newCount)
+        assertEquals(0, res2.updatedCount)
+        assertEquals(1, res2.skippedCount)
+
+        // 3. Import updated Day 1 via single-day link with newer timestamp
+        val qrV2 = SingleDayObsCodec.encode(
+            ObserverLog(
+                date = d1,
+                subjectId = subjectId,
+                observerId = observerId,
+                observerLabel = "Partner",
+                baselineMood = 70,
+                transientHigh = 78,
+                transientLow = null,
+                note = "Updated QR share",
+                indicatorScores = mapOf(OrthogonalIndicator.IRRITABILITY to 3),
+                unknownIndicatorScores = mapOf("future_ind_z" to 2),
+                createdAtEpochMillis = 1_000L,
+                updatedAtEpochMillis = 4_000L,
+            ),
+        )
+        val parsedV2 = (SingleDayObsCodec.parse(qrV2) as SingleDayObsParseResult.Success).payload
+        val envV2 = SingleDayObsCodec.toBatchEnvelope(parsedV2)
+        val res3 = obsRepo.importObserverBatch(
+            targetSubjectId = subjectId,
+            observerId = envV2.observerId,
+            observerLabel = envV2.observerLabel,
+            incomingLogs = MoodbandFileCodec.toDomainLogs(envV2, subjectId),
+        )
+        assertEquals(0, res3.newCount)
+        assertEquals(1, res3.updatedCount)
+
+        val finalD1 = obsRepo.getLog(d1, subjectId, observerId)!!
+        assertEquals(70, finalD1.baselineMood)
+        assertEquals(78, finalD1.transientHigh)
+        assertEquals("Updated QR share", finalD1.note)
+        assertEquals(mapOf("future_ind_z" to 2), finalD1.unknownIndicatorScores)
+        assertNotNull(obsRepo.getLog(d2, subjectId, observerId))
     }
 }

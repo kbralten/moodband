@@ -31,6 +31,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -55,8 +56,10 @@ import androidx.lifecycle.viewModelScope
 import ca.bralten.moodband.R
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
+import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.ExportFormat
+import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PdfExportRange
 import ca.bralten.moodband.domain.model.SleepTrackingMode
@@ -66,32 +69,53 @@ import java.time.Clock
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class PdfExportUiState(
     val allLogs: List<DailyLog> = emptyList(),
+    val allObserverLogs: List<ObserverLog> = emptyList(),
     val includeSleep: Boolean = true,
     val activeIndicators: List<OrthogonalIndicator> = emptyList(),
     val initialMonth: YearMonth = YearMonth.now(),
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class PdfExportViewModel(
     moodLogRepository: MoodLogRepository,
     preferencesRepository: UserPreferencesRepository,
     private val pdfReportGenerator: PdfReportGenerator,
     private val csvReportGenerator: CsvReportGenerator,
+    observerLogRepository: ObserverLogRepository? = null,
     private val clock: Clock = Clock.systemDefaultZone(),
 ) : ViewModel() {
+    private val observerLogsFlow = preferencesRepository.preferences
+        .map { it.localSubjectId }
+        .distinctUntilChanged()
+        .flatMapLatest { subjectId ->
+            if (observerLogRepository == null || subjectId.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                observerLogRepository.observeAllLogsForSubject(subjectId)
+            }
+        }
+
     val uiState: StateFlow<PdfExportUiState> = combine(
         moodLogRepository.observeAllLogs(),
+        observerLogsFlow,
         preferencesRepository.preferences,
-    ) { logs, prefs ->
+    ) { logs, observerLogs, prefs ->
         PdfExportUiState(
             allLogs = logs,
+            allObserverLogs = observerLogs,
             includeSleep = prefs.sleepTrackingMode != SleepTrackingMode.DISABLED,
             activeIndicators = prefs.enabledIndicatorsOrdered,
             initialMonth = YearMonth.now(clock),
@@ -107,30 +131,50 @@ class PdfExportViewModel(
         filteredLogs: List<DailyLog>,
         includeSleep: Boolean,
         activeIndicators: List<OrthogonalIndicator>,
-    ) = pdfReportGenerator.generateReport(range, filteredLogs, includeSleep, activeIndicators)
+        filteredObserverLogs: List<ObserverLog> = emptyList(),
+        includeObserver: Boolean = true,
+    ) = pdfReportGenerator.generateReport(
+        range = range,
+        entries = filteredLogs,
+        includeSleep = includeSleep,
+        activeIndicators = activeIndicators,
+        observerEntries = filteredObserverLogs,
+        includeObserver = includeObserver,
+    )
 
     suspend fun exportCsv(
         range: PdfExportRange,
         filteredLogs: List<DailyLog>,
         includeSleep: Boolean,
         activeIndicators: List<OrthogonalIndicator>,
-    ) = csvReportGenerator.generateCsv(range, filteredLogs, includeSleep, activeIndicators)
+        filteredObserverLogs: List<ObserverLog> = emptyList(),
+        includeObserver: Boolean = true,
+    ) = csvReportGenerator.generateCsv(
+        range = range,
+        entries = filteredLogs,
+        includeSleep = includeSleep,
+        activeIndicators = activeIndicators,
+        observerEntries = filteredObserverLogs,
+        includeObserver = includeObserver,
+    )
 
     class Factory(
         private val moodLogRepository: MoodLogRepository,
         private val preferencesRepository: UserPreferencesRepository,
         private val pdfReportGenerator: PdfReportGenerator,
         private val csvReportGenerator: CsvReportGenerator,
+        private val observerLogRepository: ObserverLogRepository? = null,
         private val clock: Clock,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return PdfExportViewModel(
-                moodLogRepository,
-                preferencesRepository,
-                pdfReportGenerator,
-                csvReportGenerator,
-                clock,
+                moodLogRepository = moodLogRepository,
+                preferencesRepository = preferencesRepository,
+                pdfReportGenerator = pdfReportGenerator,
+                csvReportGenerator = csvReportGenerator,
+                observerLogRepository = observerLogRepository,
+                clock = clock,
             ) as T
         }
     }
@@ -154,6 +198,7 @@ fun PdfExportScreen(
     var exportKindName by rememberSaveable { mutableStateOf(ExportKind.MONTHLY.name) }
     var selectedMonthStr by rememberSaveable { mutableStateOf(state.initialMonth.toString()) }
     var selectedYear by rememberSaveable { mutableIntStateOf(state.initialMonth.year) }
+    var includeObserver by rememberSaveable { mutableStateOf(true) }
     var isGenerating by remember { mutableStateOf(false) }
 
     val exportFormat = runCatching { ExportFormat.valueOf(exportFormatName) }.getOrDefault(ExportFormat.PDF)
@@ -173,6 +218,29 @@ fun PdfExportScreen(
             }
             is PdfExportRange.Yearly -> state.allLogs.filter { it.date.year == range.year }
             PdfExportRange.AllTime -> state.allLogs
+        }
+    }
+
+    val filteredObserverLogs = remember(state.allObserverLogs, range) {
+        when (range) {
+            is PdfExportRange.Monthly -> state.allObserverLogs.filter {
+                !it.date.isBefore(range.yearMonth.atDay(1)) && !it.date.isAfter(range.yearMonth.atEndOfMonth())
+            }
+            is PdfExportRange.Yearly -> state.allObserverLogs.filter { it.date.year == range.year }
+            PdfExportRange.AllTime -> state.allObserverLogs
+        }
+    }
+
+    val observerDaysCount = remember(filteredObserverLogs) {
+        filteredObserverLogs.map { it.date }.toSet().size
+    }
+    val hasObserverInRange = observerDaysCount > 0
+    val effectiveIncludeObserver = includeObserver && hasObserverInRange
+    val totalPreviewDays = remember(filteredLogs, filteredObserverLogs, effectiveIncludeObserver) {
+        if (effectiveIncludeObserver) {
+            (filteredLogs.map { it.date } + filteredObserverLogs.map { it.date }).toSet().size
+        } else {
+            filteredLogs.size
         }
     }
 
@@ -357,11 +425,41 @@ fun PdfExportScreen(
                     }
                 }
 
+                if (hasObserverInRange) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(16.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.export_include_observer_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = stringResource(R.string.export_include_observer_desc, observerDaysCount),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = includeObserver,
+                                onCheckedChange = { includeObserver = it },
+                            )
+                        }
+                    }
+                }
+
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(R.string.export_preview_title), style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = stringResource(R.string.export_preview_count, filteredLogs.size),
+                            text = if (effectiveIncludeObserver) {
+                                stringResource(R.string.export_preview_count_with_observer, totalPreviewDays, observerDaysCount)
+                            } else {
+                                stringResource(R.string.export_preview_count, totalPreviewDays)
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
@@ -389,7 +487,14 @@ fun PdfExportScreen(
                         try {
                             val shareIntent = when (exportFormat) {
                                 ExportFormat.PDF -> {
-                                    val result = viewModel.export(range, filteredLogs, state.includeSleep, state.activeIndicators)
+                                    val result = viewModel.export(
+                                        range = range,
+                                        filteredLogs = filteredLogs,
+                                        includeSleep = state.includeSleep,
+                                        activeIndicators = state.activeIndicators,
+                                        filteredObserverLogs = filteredObserverLogs,
+                                        includeObserver = effectiveIncludeObserver,
+                                    )
                                     Intent(Intent.ACTION_SEND).apply {
                                         type = "application/pdf"
                                         putExtra(Intent.EXTRA_STREAM, result.contentUri)
@@ -398,7 +503,14 @@ fun PdfExportScreen(
                                     }
                                 }
                                 ExportFormat.CSV -> {
-                                    val result = viewModel.exportCsv(range, filteredLogs, state.includeSleep, state.activeIndicators)
+                                    val result = viewModel.exportCsv(
+                                        range = range,
+                                        filteredLogs = filteredLogs,
+                                        includeSleep = state.includeSleep,
+                                        activeIndicators = state.activeIndicators,
+                                        filteredObserverLogs = filteredObserverLogs,
+                                        includeObserver = effectiveIncludeObserver,
+                                    )
                                     Intent(Intent.ACTION_SEND).apply {
                                         type = "text/csv"
                                         putExtra(Intent.EXTRA_STREAM, result.contentUri)

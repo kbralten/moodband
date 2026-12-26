@@ -1,12 +1,18 @@
 package ca.bralten.moodband.domain.analytics
 
+import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.model.AnalyticsSummary
 import ca.bralten.moodband.domain.model.ChartDayPoint
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.IndicatorIncidence
 import ca.bralten.moodband.domain.model.IndicatorPolarity
+import ca.bralten.moodband.domain.model.IndicatorRowMode
+import ca.bralten.moodband.domain.model.IndicatorTrackRow
+import ca.bralten.moodband.domain.model.ObserverDivergenceSummary
+import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
+import kotlin.math.abs
 
 object AnalyticsCalculator {
   fun summarize(entries: List<DailyLog>): AnalyticsSummary {
@@ -134,28 +140,124 @@ object AnalyticsCalculator {
     )
   }
 
-  fun toChartPoints(entries: List<DailyLog>): List<ChartDayPoint> {
-    return entries
-      .sortedBy { it.date }
-      .map { entry ->
-        val scheduled = entry.medicationLogs.filter { it.doseType == DoseType.SCHEDULED }
-        val prnEvents = entry.medicationLogs
-          .filter { it.doseType == DoseType.PRN && it.taken && it.totalDose > 0.0 }
-          .sumOf { it.prnDoseCount.coerceAtLeast(1) }
-        ChartDayPoint(
-          date = entry.date,
-          baselineMood = entry.baselineMood,
-          transientHigh = entry.transientHigh,
-          transientLow = entry.transientLow,
-          sleepMinutes = entry.sleepMinutes,
-          sleepRemMinutes = entry.sleepRemMinutes,
-          sleepLightMinutes = entry.sleepLightMinutes,
-          sleepDeepMinutes = entry.sleepDeepMinutes,
-          scheduledTotal = scheduled.size,
-          scheduledTaken = scheduled.count { it.taken },
-          prnDoseEvents = prnEvents,
-          indicatorScores = entry.indicatorScores.filterValues { it in 1..OrthogonalIndicator.MAX_SEVERITY },
-        )
+  fun toChartPoints(
+    entries: List<DailyLog>,
+    observerEntries: List<ObserverLog> = emptyList(),
+  ): List<ChartDayPoint> {
+    val primaryByDate = entries.associateBy { it.date }
+    val observerByDate = ObserverLogRepository.selectLatestPerDate(observerEntries)
+    val allDates = (primaryByDate.keys + observerByDate.keys).sorted()
+    return allDates.map { date ->
+      val entry = primaryByDate[date]
+      val obs = observerByDate[date]
+      val scheduled = entry?.medicationLogs?.filter { it.doseType == DoseType.SCHEDULED }.orEmpty()
+      val prnEvents = entry?.medicationLogs
+        ?.filter { it.doseType == DoseType.PRN && it.taken && it.totalDose > 0.0 }
+        ?.sumOf { it.prnDoseCount.coerceAtLeast(1) } ?: 0
+      ChartDayPoint(
+        date = date,
+        baselineMood = entry?.baselineMood,
+        transientHigh = entry?.transientHigh,
+        transientLow = entry?.transientLow,
+        sleepMinutes = entry?.sleepMinutes,
+        sleepRemMinutes = entry?.sleepRemMinutes,
+        sleepLightMinutes = entry?.sleepLightMinutes,
+        sleepDeepMinutes = entry?.sleepDeepMinutes,
+        scheduledTotal = scheduled.size,
+        scheduledTaken = scheduled.count { it.taken },
+        prnDoseEvents = prnEvents,
+        indicatorScores = entry?.indicatorScores?.filterValues { it in 1..OrthogonalIndicator.MAX_SEVERITY }.orEmpty(),
+        observerBaselineMood = obs?.baselineMood,
+        observerTransientHigh = obs?.transientHigh,
+        observerTransientLow = obs?.transientLow,
+        observerLabel = obs?.resolvedLabel,
+        observerIndicatorScores = obs?.indicatorScores?.filterValues { it in 1..OrthogonalIndicator.MAX_SEVERITY }.orEmpty(),
+      )
+    }
+  }
+
+  fun buildIndicatorTrackRows(
+    primaryEnabled: Set<OrthogonalIndicator>,
+    primaryLogs: List<DailyLog>,
+    observerLogs: List<ObserverLog>,
+    includeObserver: Boolean,
+  ): List<IndicatorTrackRow> {
+    val primarySet = primaryEnabled + primaryLogs.flatMap { log ->
+      log.indicatorScores.filterValues { it in 1..OrthogonalIndicator.MAX_SEVERITY }.keys
+    }
+    val observerSet = if (includeObserver) {
+      observerLogs.flatMap { log ->
+        log.indicatorScores.filterValues { it in 1..OrthogonalIndicator.MAX_SEVERITY }.keys
+      }.toSet()
+    } else {
+      emptySet()
+    }
+    return OrthogonalIndicator.ordered(primarySet + observerSet).map { indicator ->
+      val mode = when {
+        indicator in primarySet && indicator in observerSet -> IndicatorRowMode.BOTH
+        indicator in observerSet -> IndicatorRowMode.OBSERVER_ONLY
+        else -> IndicatorRowMode.PRIMARY_ONLY
       }
+      IndicatorTrackRow(indicator = indicator, mode = mode)
+    }
+  }
+
+  /**
+   * Computes Self-vs-Observer divergence statistics using the latest Observer entry per date.
+   * For indicator gaps, only compares indicators that appear on at least one side of a paired day
+   * where Primary actually tracks/logged that indicator (missing untracked indicators are never coerced to 0).
+   */
+  fun summarizeObserverDivergence(
+    entries: List<DailyLog>,
+    observerEntries: List<ObserverLog>,
+    primaryEnabledIndicators: Set<OrthogonalIndicator> = emptySet(),
+    observerEnabledIndicators: Set<OrthogonalIndicator> = emptySet(),
+  ): ObserverDivergenceSummary {
+    val primaryByDate = entries.associateBy { it.date }
+    val observerByDate = ObserverLogRepository.selectLatestPerDate(observerEntries)
+    if (observerByDate.isEmpty()) return ObserverDivergenceSummary()
+
+    val observerBaselines = observerByDate.values.mapNotNull { it.baselineMood }
+    val observerOnlyDays = observerByDate.keys.count { it !in primaryByDate }
+
+    val signedDiffs = mutableListOf<Int>()
+    var notableMoodGapDays = 0
+    var notableIndicatorGapDays = 0
+
+    for ((date, obs) in observerByDate) {
+      val self = primaryByDate[date] ?: continue
+      val selfBase = self.baselineMood
+      val obsBase = obs.baselineMood
+      if (selfBase != null && obsBase != null) {
+        val diff = selfBase - obsBase
+        signedDiffs.add(diff)
+        if (abs(diff) >= 10) notableMoodGapDays++
+      }
+
+      val primaryPresent = self.indicatorScores.filterValues { it in 1..OrthogonalIndicator.MAX_SEVERITY }.keys
+      val observerPresent = obs.indicatorScores.filterValues { it in 1..OrthogonalIndicator.MAX_SEVERITY }.keys
+      val comparableIndicators = (primaryPresent + observerPresent).filter { ind ->
+        val primaryTracked = ind in primaryPresent || ind in primaryEnabledIndicators
+        val observerTracked = ind in observerPresent || ind in observerEnabledIndicators
+        primaryTracked && observerTracked
+      }
+      val hasIndicatorGap = comparableIndicators.any { ind ->
+        val selfSev = self.indicatorScores[ind] ?: 0
+        val obsSev = obs.indicatorScores[ind] ?: 0
+        abs(selfSev - obsSev) >= 2
+      }
+      if (hasIndicatorGap) notableIndicatorGapDays++
+    }
+
+    return ObserverDivergenceSummary(
+      observerDays = observerByDate.size,
+      pairedMoodDays = signedDiffs.size,
+      observerOnlyDays = observerOnlyDays,
+      meanObserverBaselineMood = observerBaselines.takeIf { it.isNotEmpty() }?.average(),
+      meanSignedDiffSelfMinusObserver = signedDiffs.takeIf { it.isNotEmpty() }?.average(),
+      meanAbsoluteDiff = signedDiffs.takeIf { it.isNotEmpty() }?.map { abs(it) }?.average(),
+      notableMoodGapDays = notableMoodGapDays,
+      notableIndicatorGapDays = notableIndicatorGapDays,
+    )
   }
 }

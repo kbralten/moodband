@@ -415,8 +415,20 @@ enum class OrthogonalIndicator(
         const val MIN_SEVERITY = 0
         const val MAX_SEVERITY = 3
 
-        fun fromKey(key: String): OrthogonalIndicator? =
-            entries.firstOrNull { it.name == key }
+        val defaultObserverPreset: Set<OrthogonalIndicator> = setOf(
+            IRRITABILITY,
+            PRESSURED_SPEECH,
+            PLAYFULNESS_DISINHIBITION,
+            SOCIAL_DRIVE,
+            IMPULSIVITY,
+            AGITATION_RESTLESSNESS,
+        )
+
+        fun fromKey(key: String): OrthogonalIndicator? {
+            val normalized = key.trim()
+            if (normalized.isEmpty()) return null
+            return entries.firstOrNull { it.name.equals(normalized, ignoreCase = true) }
+        }
 
         fun byCategory(category: IndicatorCategory): List<OrthogonalIndicator> =
             entries.filter { it.category == category }
