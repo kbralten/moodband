@@ -1,6 +1,7 @@
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
+  alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.ksp)
 }
 
@@ -100,6 +101,11 @@ dependencies {
 
   // Health Connect
   implementation(libs.androidx.health.connect.client)
+
+  // Observer Exchange & QR Pairing
+  implementation(libs.kotlinx.serialization.json)
+  implementation(libs.zxing.core)
+  implementation(libs.play.services.code.scanner)
 
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)

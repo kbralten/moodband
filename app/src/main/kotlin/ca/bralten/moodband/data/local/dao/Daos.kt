@@ -145,6 +145,20 @@ interface ObserverLogDao {
     @Query("SELECT * FROM observer_entries WHERE subjectId = :subjectId ORDER BY logDate ASC, updatedAtEpochMillis DESC")
     suspend fun getAllEntriesForSubject(subjectId: String): List<ObserverEntryEntity>
 
+    @Query("SELECT * FROM observer_entries WHERE observerId = :observerId AND subjectId = :subjectId ORDER BY logDate ASC")
+    fun observeEntriesForObserverAndSubject(observerId: String, subjectId: String): Flow<List<ObserverEntryEntity>>
+
+    @Query("SELECT * FROM observer_entries WHERE observerId = :observerId AND subjectId = :subjectId AND logDate >= :startDate AND logDate <= :endDate ORDER BY logDate ASC")
+    fun observeEntriesForObserverAndSubjectInRange(
+        observerId: String,
+        subjectId: String,
+        startDate: String,
+        endDate: String,
+    ): Flow<List<ObserverEntryEntity>>
+
+    @Query("SELECT * FROM observer_entries WHERE observerId = :observerId AND subjectId = :subjectId ORDER BY logDate ASC")
+    suspend fun getEntriesForObserverAndSubject(observerId: String, subjectId: String): List<ObserverEntryEntity>
+
     @Query("SELECT * FROM observer_indicator_logs WHERE subjectId = :subjectId AND logDate = :logDate")
     fun observeIndicatorsForSubjectOnDate(subjectId: String, logDate: String): Flow<List<ObserverIndicatorLogEntity>>
 
@@ -167,6 +181,26 @@ interface ObserverLogDao {
 
     @Query("SELECT * FROM observer_indicator_logs WHERE subjectId = :subjectId")
     suspend fun getAllIndicatorsForSubject(subjectId: String): List<ObserverIndicatorLogEntity>
+
+    @Query("SELECT * FROM observer_indicator_logs WHERE observerId = :observerId AND subjectId = :subjectId")
+    fun observeIndicatorsForObserverAndSubject(
+        observerId: String,
+        subjectId: String,
+    ): Flow<List<ObserverIndicatorLogEntity>>
+
+    @Query("SELECT * FROM observer_indicator_logs WHERE observerId = :observerId AND subjectId = :subjectId AND logDate >= :startDate AND logDate <= :endDate")
+    fun observeIndicatorsForObserverAndSubjectInRange(
+        observerId: String,
+        subjectId: String,
+        startDate: String,
+        endDate: String,
+    ): Flow<List<ObserverIndicatorLogEntity>>
+
+    @Query("SELECT * FROM observer_indicator_logs WHERE observerId = :observerId AND subjectId = :subjectId")
+    suspend fun getIndicatorsForObserverAndSubject(
+        observerId: String,
+        subjectId: String,
+    ): List<ObserverIndicatorLogEntity>
 
     @Query("SELECT * FROM observer_indicator_logs WHERE subjectId = :subjectId AND isUnknownIndicator = 1")
     fun observeUnknownIndicatorsForSubject(subjectId: String): Flow<List<ObserverIndicatorLogEntity>>
@@ -198,6 +232,17 @@ interface ObserverLogDao {
         deleteIndicatorsForEntry(entry.logDate, entry.subjectId, entry.observerId)
         if (indicators.isNotEmpty()) {
             insertIndicators(indicators)
+        }
+    }
+
+    @Transaction
+    suspend fun saveBatchImportedObserverLogs(
+        profile: ObserverProfileEntity,
+        entriesWithIndicators: List<Pair<ObserverEntryEntity, List<ObserverIndicatorLogEntity>>>,
+    ) {
+        upsertProfile(profile)
+        for ((entry, indicators) in entriesWithIndicators) {
+            saveFullObserverLog(entry, indicators)
         }
     }
 

@@ -66,6 +66,7 @@ import kotlinx.coroutines.launch
 enum class IndicatorSettingsTarget {
     PRIMARY,
     PASS_THE_PHONE_OBSERVER,
+    STANDALONE_OBSERVER,
 }
 
 class OrthogonalIndicatorsSettingsViewModel(
@@ -79,6 +80,7 @@ class OrthogonalIndicatorsSettingsViewModel(
                 when (target) {
                     IndicatorSettingsTarget.PRIMARY -> prefs.enabledIndicators
                     IndicatorSettingsTarget.PASS_THE_PHONE_OBSERVER -> prefs.passThePhoneIndicators
+                    IndicatorSettingsTarget.STANDALONE_OBSERVER -> prefs.standaloneIndicators
                 }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
@@ -89,6 +91,8 @@ class OrthogonalIndicatorsSettingsViewModel(
                 IndicatorSettingsTarget.PRIMARY -> preferencesRepository.setIndicatorEnabled(indicator, enabled)
                 IndicatorSettingsTarget.PASS_THE_PHONE_OBSERVER ->
                     preferencesRepository.setPassThePhoneIndicatorEnabled(indicator, enabled)
+                IndicatorSettingsTarget.STANDALONE_OBSERVER ->
+                    preferencesRepository.setStandaloneIndicatorEnabled(indicator, enabled)
             }
         }
     }
@@ -131,10 +135,10 @@ fun OrthogonalIndicatorsSettingsScreen(
                 title = {
                     Text(
                         stringResource(
-                            if (target == IndicatorSettingsTarget.PASS_THE_PHONE_OBSERVER) {
-                                R.string.observer_indicators_settings_title
-                            } else {
-                                R.string.indicators_settings_title
+                            when (target) {
+                                IndicatorSettingsTarget.PRIMARY -> R.string.indicators_settings_title
+                                IndicatorSettingsTarget.PASS_THE_PHONE_OBSERVER,
+                                IndicatorSettingsTarget.STANDALONE_OBSERVER -> R.string.observer_indicators_settings_title
                             },
                         ),
                     )
@@ -186,10 +190,10 @@ fun OrthogonalIndicatorsSettingsScreen(
                         }
                         Text(
                             text = stringResource(
-                                if (target == IndicatorSettingsTarget.PASS_THE_PHONE_OBSERVER) {
-                                    R.string.observer_indicators_intro_body
-                                } else {
-                                    R.string.indicators_intro_body
+                                when (target) {
+                                    IndicatorSettingsTarget.PRIMARY -> R.string.indicators_intro_body
+                                    IndicatorSettingsTarget.PASS_THE_PHONE_OBSERVER -> R.string.observer_indicators_intro_body
+                                    IndicatorSettingsTarget.STANDALONE_OBSERVER -> R.string.standalone_observer_indicators_intro_body
                                 },
                             ),
                             style = MaterialTheme.typography.bodySmall,

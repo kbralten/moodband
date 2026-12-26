@@ -544,4 +544,93 @@ class MoodbandDatabaseTest {
             context.deleteDatabase(dbName)
         }
     }
+
+    @Test
+    fun importObserverBatchIsIdempotentAndPreservesSeparateObserverIds() = runBlocking {
+        val obsRepo = ObserverLogRepository(db.observerLogDao(), fixedClock)
+        val subjectId = "subj-local"
+        val passId = "obs-pass"
+        val standaloneId = "obs-standalone"
+        val d1 = LocalDate.of(2026, 12, 10)
+        val d2 = LocalDate.of(2026, 12, 11)
+
+        // Seed a Pass-the-Phone entry on d1
+        obsRepo.saveObserverLog(
+            ObserverLog(
+                date = d1,
+                subjectId = subjectId,
+                observerId = passId,
+                observerLabel = "Pass",
+                baselineMood = 50,
+                transientHigh = null,
+                transientLow = null,
+                note = "Local couch check-in",
+            ),
+            isLocalPassThePhone = true,
+        )
+
+        val initialBatch = listOf(
+            ObserverLog(
+                date = d1,
+                subjectId = subjectId,
+                observerId = standaloneId,
+                observerLabel = "Partner",
+                baselineMood = 60,
+                transientHigh = null,
+                transientLow = null,
+                note = "v1",
+                indicatorScores = mapOf(OrthogonalIndicator.IRRITABILITY to 1),
+                unknownIndicatorScores = mapOf("future_ind_x" to 2),
+                createdAtEpochMillis = 1_000L,
+                updatedAtEpochMillis = 2_000L,
+            ),
+            ObserverLog(
+                date = d2,
+                subjectId = subjectId,
+                observerId = standaloneId,
+                observerLabel = "Partner",
+                baselineMood = 64,
+                transientHigh = null,
+                transientLow = null,
+                note = "d2 v1",
+                createdAtEpochMillis = 1_500L,
+                updatedAtEpochMillis = 2_500L,
+            ),
+        )
+
+        val first = obsRepo.importObserverBatch(subjectId, standaloneId, "Partner", initialBatch)
+        assertEquals(2, first.newCount)
+        assertEquals(0, first.updatedCount)
+        assertEquals(0, first.skippedCount)
+
+        // Re-importing identical batch skips all rows
+        val duplicate = obsRepo.importObserverBatch(subjectId, standaloneId, "Partner", initialBatch)
+        assertEquals(0, duplicate.newCount)
+        assertEquals(0, duplicate.updatedCount)
+        assertEquals(2, duplicate.skippedCount)
+
+        // Mixed batch: d1 is older (skipped), d2 is newer (updated)
+        val mixed = listOf(
+            initialBatch[0].copy(baselineMood = 40, note = "stale", updatedAtEpochMillis = 1_999L),
+            initialBatch[1].copy(baselineMood = 70, note = "d2 v2", updatedAtEpochMillis = 3_000L),
+        )
+        val third = obsRepo.importObserverBatch(subjectId, standaloneId, "Partner", mixed)
+        assertEquals(0, third.newCount)
+        assertEquals(1, third.updatedCount)
+        assertEquals(1, third.skippedCount)
+
+        val loadedD1 = obsRepo.getLog(d1, subjectId, standaloneId)!!
+        assertEquals(60, loadedD1.baselineMood)
+        assertEquals("v1", loadedD1.note)
+        assertEquals(mapOf("future_ind_x" to 2), loadedD1.unknownIndicatorScores)
+
+        val loadedD2 = obsRepo.getLog(d2, subjectId, standaloneId)!!
+        assertEquals(70, loadedD2.baselineMood)
+        assertEquals("d2 v2", loadedD2.note)
+
+        // Pass-the-Phone entry on d1 remained completely untouched
+        val passLoaded = obsRepo.getLog(d1, subjectId, passId)!!
+        assertEquals(50, passLoaded.baselineMood)
+        assertEquals("Local couch check-in", passLoaded.note)
+    }
 }

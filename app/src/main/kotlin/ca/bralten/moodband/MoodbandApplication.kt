@@ -1,6 +1,7 @@
 package ca.bralten.moodband
 
 import android.app.Application
+import ca.bralten.moodband.data.exchange.ObserverSyncManager
 import ca.bralten.moodband.data.health.HealthConnectSleepRepository
 import ca.bralten.moodband.data.local.MoodbandDatabase
 import ca.bralten.moodband.data.local.UserPreferencesRepository
@@ -26,6 +27,7 @@ class AppContainer(application: Application) {
     val medicationRepository: MedicationRepository = MedicationRepository(database.medicationMasterDao())
     val moodLogRepository: MoodLogRepository = MoodLogRepository(database.dailyLogDao(), clock)
     val observerLogRepository: ObserverLogRepository = ObserverLogRepository(database.observerLogDao(), clock)
+    val observerSyncManager: ObserverSyncManager = ObserverSyncManager(application, observerLogRepository, clock)
     val healthConnectRepository: HealthConnectSleepRepository = HealthConnectSleepRepository(application)
     val reminderScheduler: ReminderScheduler = ReminderScheduler(application)
     val pdfReportGenerator: PdfReportGenerator = PdfReportGenerator(application, clock)

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.text.format.DateFormat
@@ -31,9 +32,12 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Medication
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PeopleOutline
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
@@ -92,6 +96,7 @@ import ca.bralten.moodband.data.health.SleepRawRecordsResult
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MedicationRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
+import ca.bralten.moodband.domain.model.AppModality
 import ca.bralten.moodband.domain.model.ManualSleepReminderMode
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
@@ -101,6 +106,7 @@ import ca.bralten.moodband.export.GeneratedDebugSleepExport
 import ca.bralten.moodband.export.HealthConnectSleepDebugExporter
 import ca.bralten.moodband.notifications.ReminderScheduler
 import ca.bralten.moodband.ui.common.formatLocalTime
+import ca.bralten.moodband.ui.exchange.SeedConfigShareDialog
 import java.time.LocalTime
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -372,6 +378,13 @@ class SettingsViewModel(
         }
     }
 
+    fun switchToStandaloneObserverMode() {
+        viewModelScope.launch {
+            preferencesRepository.setAppModality(AppModality.STANDALONE_OBSERVER, markChoiceCompleted = true)
+            reminderScheduler.syncSchedules(preferencesRepository.getCurrent())
+        }
+    }
+
     class Factory(
         private val preferencesRepository: UserPreferencesRepository,
         private val medicationRepository: MedicationRepository,
@@ -413,6 +426,7 @@ fun SettingsScreen(
     onNavigateToObserverIndicators: () -> Unit = {},
     onNavigateToMedications: () -> Unit,
     onNavigateToExport: () -> Unit,
+    onImportMoodbandUri: (Uri) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -427,6 +441,16 @@ fun SettingsScreen(
     var timePickerTargetName by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingNotificationActionName by rememberSaveable { mutableStateOf<String?>(null) }
     var showObserverLabelDialog by rememberSaveable { mutableStateOf(false) }
+    var showSeedConfigDialog by rememberSaveable { mutableStateOf(false) }
+    var showSwitchToObserverDialog by rememberSaveable { mutableStateOf(false) }
+
+    val importFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            onImportMoodbandUri(uri)
+        }
+    }
 
     val deniedMessage = stringResource(R.string.settings_notif_denied)
     val openSettingsLabel = stringResource(R.string.action_open_settings)
@@ -996,6 +1020,76 @@ fun SettingsScreen(
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
                             }
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showSeedConfigDialog = true }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Outlined.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.settings_share_seed_config_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    stringResource(R.string.settings_share_seed_config_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                        HorizontalDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { importFileLauncher.launch(arrayOf("*/*")) }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Outlined.FileUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.settings_import_moodband_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    stringResource(R.string.settings_import_moodband_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                        HorizontalDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showSwitchToObserverDialog = true }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Outlined.SwapHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.settings_switch_to_observer_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    stringResource(R.string.settings_switch_to_observer_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
                     }
                 }
             }
@@ -1177,6 +1271,37 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showObserverLabelDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showSeedConfigDialog) {
+        SeedConfigShareDialog(
+            prefs = prefs,
+            onDismiss = { showSeedConfigDialog = false },
+            onCustomizeIndicators = onNavigateToObserverIndicators,
+        )
+    }
+
+    if (showSwitchToObserverDialog) {
+        AlertDialog(
+            onDismissRequest = { showSwitchToObserverDialog = false },
+            title = { Text(stringResource(R.string.settings_switch_to_observer_dialog_title)) },
+            text = { Text(stringResource(R.string.settings_switch_to_observer_dialog_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSwitchToObserverDialog = false
+                        viewModel.switchToStandaloneObserverMode()
+                    },
+                ) {
+                    Text(stringResource(R.string.action_switch))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSwitchToObserverDialog = false }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },
