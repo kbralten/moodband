@@ -381,4 +381,24 @@
     <string name="standalone_settings_switch_primary_title">Switch to Primary Mode</string>
     <string name="standalone_settings_switch_primary_desc">Return to full self-tracking mode on this device</string>
     <string name="standalone_settings_switch_primary_dialog_body">Switch back to Primary Mode? All observer logs remain safely stored locally.</string>
+
+    <!-- Phase 3: Single-Day Observer QR / Link Override -->
+    <string name="single_obs_share_title">Share %1$s</string>
+    <string name="single_obs_share_body">Have the Primary user scan this QR code or open the link to merge this single day immediately.</string>
+    <string name="single_obs_qr_cd">Single-day observer rating QR code</string>
+    <string name="single_obs_share_cd">Share this day via QR or link</string>
+    <string name="single_obs_copied">Observer link copied to clipboard</string>
+    <string name="single_obs_paste_title">Paste Observer Link</string>
+    <string name="single_obs_paste_confirm">Preview</string>
+    <string name="single_obs_wrong_mode_title">Import Requires Primary Mode</string>
+    <string name="single_obs_wrong_mode_body">Single-day observer links are imported in Primary Mode. Switch to Primary Mode to preview and import this day?</string>
+
+    <string name="standalone_sync_quick_single_title">Quick Single-Day Share (QR / Link)</string>
+    <string name="standalone_sync_quick_single_body">Share your latest entry (%1$s) in person or as a quick link. You can also share any past day from the Log or History tab.</string>
+    <string name="standalone_sync_quick_single_btn">Share Latest Day via QR / Link</string>
+
+    <string name="settings_scan_single_day_title">Scan Single-Day Observer QR / Link</string>
+    <string name="settings_scan_single_day_desc">Quickly merge one day shared via QR code or moodband://obs link</string>
+    <string name="settings_scan_single_day_dialog_title">Import Single-Day Rating</string>
+    <string name="settings_scan_single_day_dialog_body">Scan the Observer\'s single-day QR code or paste a moodband://obs link.</string>
 </resources>

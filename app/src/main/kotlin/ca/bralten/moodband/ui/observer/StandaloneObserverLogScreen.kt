@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.NightlightRound
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -81,6 +82,7 @@ import ca.bralten.moodband.domain.model.UserPreferences
 import ca.bralten.moodband.domain.mood.FieveDunnerScale
 import ca.bralten.moodband.domain.time.EffectiveDateResolver
 import ca.bralten.moodband.ui.common.formatLocalTime
+import ca.bralten.moodband.ui.exchange.SingleDayObsShareDialog
 import ca.bralten.moodband.ui.log.MoodPickerMode
 import ca.bralten.moodband.ui.log.MoodScorePickerSheet
 import ca.bralten.moodband.ui.log.OrthogonalIndicatorsCard
@@ -115,6 +117,7 @@ data class StandaloneObserverLogUiState(
     val note: String = "",
     val indicatorScores: Map<OrthogonalIndicator, Int> = emptyMap(),
     val unknownIndicatorScores: Map<String, Int> = emptyMap(),
+    val savedEntry: ObserverLog? = null,
     val isDirty: Boolean = false,
     val isSaving: Boolean = false,
 ) {
@@ -236,6 +239,7 @@ class StandaloneObserverLogViewModel(
                     note = existing?.note.orEmpty(),
                     indicatorScores = existing?.indicatorScores.orEmpty(),
                     unknownIndicatorScores = existing?.unknownIndicatorScores.orEmpty(),
+                    savedEntry = existing,
                     isDirty = false,
                 )
             }
@@ -312,9 +316,11 @@ class StandaloneObserverLogViewModel(
                 ),
                 isLocalPassThePhone = false,
             )
+            val saved = observerLogRepository.getLog(state.selectedDate, subjectId, observerId)
             _uiState.update {
                 it.copy(
                     hasExistingEntry = true,
+                    savedEntry = saved,
                     isDirty = false,
                     isSaving = false,
                 )
@@ -375,6 +381,7 @@ fun StandaloneObserverLogScreen(
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
     var pendingDateChangeIso by rememberSaveable { mutableStateOf<String?>(null) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
+    var showShareDialog by rememberSaveable { mutableStateOf(false) }
     var transientsExpanded by rememberSaveable(state.selectedDate.toString()) { mutableStateOf(false) }
 
     val effectiveTransientsExpanded = transientsExpanded ||
@@ -489,6 +496,15 @@ fun StandaloneObserverLogScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.observerAccent,
                                 )
+                            }
+                            if (state.savedEntry != null && !state.isDirty) {
+                                IconButton(onClick = { showShareDialog = true }) {
+                                    Icon(
+                                        Icons.Outlined.QrCode2,
+                                        contentDescription = stringResource(R.string.single_obs_share_cd),
+                                        tint = palette.observerAccent,
+                                    )
+                                }
                             }
                             if (state.hasExistingEntry) {
                                 IconButton(onClick = { showDeleteDialog = true }) {
@@ -895,5 +911,17 @@ fun StandaloneObserverLogScreen(
                 }
             },
         )
+    }
+
+    if (showShareDialog) {
+        val entry = state.savedEntry
+        if (entry != null) {
+            SingleDayObsShareDialog(
+                log = entry,
+                onDismiss = { showShareDialog = false },
+            )
+        } else {
+            showShareDialog = false
+        }
     }
 }

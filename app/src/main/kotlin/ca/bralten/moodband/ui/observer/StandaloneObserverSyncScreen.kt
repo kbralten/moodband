@@ -18,12 +18,14 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -55,6 +57,7 @@ import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.UserPreferences
+import ca.bralten.moodband.ui.exchange.SingleDayObsShareDialog
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -154,6 +157,7 @@ fun StandaloneObserverSyncScreen(
 
     var selectedRangeName by rememberSaveable { mutableStateOf(ObserverExportRange.SINCE_LAST_EXPORT.name) }
     var isExporting by remember { mutableStateOf(false) }
+    var showLatestQrDialog by rememberSaveable { mutableStateOf(false) }
 
     val selectedRange = runCatching { ObserverExportRange.valueOf(selectedRangeName) }
         .getOrDefault(ObserverExportRange.SINCE_LAST_EXPORT)
@@ -176,6 +180,7 @@ fun StandaloneObserverSyncScreen(
         ObserverSyncManager.filterForExport(state.allLogs, ObserverExportRange.LAST_30_DAYS, lastExportMillis, state.today)
     }
     val allLogs = remember(state.allLogs) { state.allLogs.sortedBy { it.date } }
+    val latestLog = remember(allLogs) { allLogs.lastOrNull() }
 
     val chosenLogs = when (selectedRange) {
         ObserverExportRange.SINCE_LAST_EXPORT -> sinceLastLogs
@@ -312,7 +317,47 @@ fun StandaloneObserverSyncScreen(
                     }
                 }
             }
+
+            if (latestLog != null) {
+                item(key = "quick_single_day_share") {
+                    val shortDateFmt = remember { DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault()) }
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(16.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.standalone_sync_quick_single_title),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.standalone_sync_quick_single_body,
+                                    latestLog.date.format(shortDateFmt),
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedButton(
+                                onClick = { showLatestQrDialog = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.standalone_sync_quick_single_btn))
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    if (showLatestQrDialog && latestLog != null) {
+        SingleDayObsShareDialog(
+            log = latestLog,
+            onDismiss = { showLatestQrDialog = false },
+        )
     }
 }
 

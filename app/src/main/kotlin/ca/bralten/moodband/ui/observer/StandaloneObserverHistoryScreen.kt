@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,6 +32,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +52,7 @@ import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
+import ca.bralten.moodband.ui.exchange.SingleDayObsShareDialog
 import ca.bralten.moodband.ui.theme.LocalChartPalette
 import java.time.Clock
 import java.time.DayOfWeek
@@ -147,6 +152,7 @@ fun StandaloneObserverHistoryScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val palette = LocalChartPalette.current
+    var sharingEntry by remember { mutableStateOf<ObserverLog?>(null) }
     val byDate = state.entries.associateBy { it.date }
     val locale = Locale.getDefault()
     val monthFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
@@ -394,9 +400,23 @@ fun StandaloneObserverHistoryScreen(
                                 )
                             }
                         }
+                        IconButton(onClick = { sharingEntry = entry }) {
+                            Icon(
+                                imageVector = Icons.Outlined.QrCode2,
+                                contentDescription = stringResource(R.string.single_obs_share_cd),
+                                tint = palette.observerAccent,
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    sharingEntry?.let { entry ->
+        SingleDayObsShareDialog(
+            log = entry,
+            onDismiss = { sharingEntry = null },
+        )
     }
 }

@@ -55,6 +55,8 @@ import ca.bralten.moodband.data.exchange.ObserverImportPreview
 import ca.bralten.moodband.data.exchange.SeedConfigCodec
 import ca.bralten.moodband.data.exchange.SeedConfigParseResult
 import ca.bralten.moodband.data.exchange.SeedConfigPayload
+import ca.bralten.moodband.data.exchange.SingleDayObsCodec
+import ca.bralten.moodband.data.exchange.SingleDayObsParseResult
 import ca.bralten.moodband.domain.model.AppModality
 import ca.bralten.moodband.domain.model.UserPreferences
 import ca.bralten.moodband.notifications.ReminderConstants
@@ -121,6 +123,7 @@ private sealed interface SeedConfigDialogState {
 class MainActivity : ComponentActivity() {
     private val deepLinkTarget = mutableStateOf<String?>(null)
     private val pendingSeedConfigUri = mutableStateOf<String?>(null)
+    private val pendingSingleDayObsUri = mutableStateOf<String?>(null)
     private val pendingImportFileUri = mutableStateOf<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -139,6 +142,7 @@ class MainActivity : ComponentActivity() {
             var importPreview by remember { mutableStateOf<ObserverImportPreview?>(null) }
             var isCommittingImport by remember { mutableStateOf(false) }
             var pendingImportSwitchToPrimary by remember { mutableStateOf<Uri?>(null) }
+            var pendingSingleDaySwitchToPrimary by remember { mutableStateOf<String?>(null) }
 
             fun toast(message: String) {
                 Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
@@ -224,12 +228,56 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            fun handleSingleDayObsUri(rawUri: String, currentPrefs: UserPreferences) {
+                when (val parsed = SingleDayObsCodec.parse(rawUri)) {
+                    is SingleDayObsParseResult.Error -> {
+                        errorDialogMessage = parsed.message
+                    }
+                    is SingleDayObsParseResult.Success -> {
+                        if (currentPrefs.appModality == AppModality.STANDALONE_OBSERVER) {
+                            pendingSingleDaySwitchToPrimary = rawUri
+                            return
+                        }
+                        scope.launch {
+                            val localSubjectId = currentPrefs.localSubjectId.ifBlank {
+                                container.preferencesRepository.ensureIdentityInitialized(hasExistingUserData = true)
+                                container.preferencesRepository.getCurrent().localSubjectId
+                            }
+                            val envelope = SingleDayObsCodec.toBatchEnvelope(parsed.payload)
+                            importPreview = container.observerSyncManager.analyzeImport(
+                                envelope = envelope,
+                                localSubjectId = localSubjectId,
+                            )
+                        }
+                    }
+                }
+            }
+
+            fun handleMoodbandUri(rawUri: String, currentPrefs: UserPreferences) {
+                val parsed = runCatching { java.net.URI(rawUri.trim()) }.getOrNull()
+                if (parsed != null &&
+                    SingleDayObsCodec.SCHEME.equals(parsed.scheme, ignoreCase = true) &&
+                    SingleDayObsCodec.HOST_OBS.equals(parsed.host, ignoreCase = true)
+                ) {
+                    handleSingleDayObsUri(rawUri, currentPrefs)
+                } else {
+                    handleSeedConfigUri(rawUri, currentPrefs)
+                }
+            }
+
             // Dispatch queued incoming deep links / files once DataStore preferences are ready.
             LaunchedEffect(prefs != null, pendingSeedConfigUri.value) {
                 val loadedPrefs = prefs ?: return@LaunchedEffect
                 val uri = pendingSeedConfigUri.value ?: return@LaunchedEffect
                 pendingSeedConfigUri.value = null
                 handleSeedConfigUri(uri, loadedPrefs)
+            }
+
+            LaunchedEffect(prefs != null, pendingSingleDayObsUri.value) {
+                val loadedPrefs = prefs ?: return@LaunchedEffect
+                val uri = pendingSingleDayObsUri.value ?: return@LaunchedEffect
+                pendingSingleDayObsUri.value = null
+                handleSingleDayObsUri(uri, loadedPrefs)
             }
 
             LaunchedEffect(prefs != null, pendingImportFileUri.value) {
@@ -291,6 +339,7 @@ class MainActivity : ComponentActivity() {
                                 deepLinkTarget = deepLinkTarget.value,
                                 onConsumeDeepLink = { deepLinkTarget.value = null },
                                 onImportMoodbandUri = { uri -> handleImportFileUri(uri, currentPrefs) },
+                                onHandleObserverUri = { raw -> handleMoodbandUri(raw, currentPrefs) },
                             )
                         }
                     }
@@ -437,6 +486,36 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    pendingSingleDaySwitchToPrimary?.let { pendingObsUri ->
+                        AlertDialog(
+                            onDismissRequest = { pendingSingleDaySwitchToPrimary = null },
+                            title = { Text(stringResource(R.string.single_obs_wrong_mode_title)) },
+                            text = { Text(stringResource(R.string.single_obs_wrong_mode_body)) },
+                            confirmButton = {
+                                Button(onClick = {
+                                    pendingSingleDaySwitchToPrimary = null
+                                    scope.launch {
+                                        container.preferencesRepository.setAppModality(
+                                            modality = AppModality.PRIMARY,
+                                            markChoiceCompleted = true,
+                                        )
+                                        container.reminderScheduler.syncSchedules(
+                                            container.preferencesRepository.getCurrent(),
+                                        )
+                                        pendingSingleDayObsUri.value = pendingObsUri
+                                    }
+                                }) {
+                                    Text(stringResource(R.string.action_switch))
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { pendingSingleDaySwitchToPrimary = null }) {
+                                    Text(stringResource(R.string.action_cancel))
+                                }
+                            },
+                        )
+                    }
+
                     errorDialogMessage?.let { msg ->
                         AlertDialog(
                             onDismissRequest = { errorDialogMessage = null },
@@ -473,6 +552,10 @@ class MainActivity : ComponentActivity() {
                     SeedConfigCodec.HOST_CONFIG.equals(data.host, ignoreCase = true)
                 ) {
                     pendingSeedConfigUri.value = data.toString()
+                } else if (SingleDayObsCodec.SCHEME.equals(data.scheme, ignoreCase = true) &&
+                    SingleDayObsCodec.HOST_OBS.equals(data.host, ignoreCase = true)
+                ) {
+                    pendingSingleDayObsUri.value = data.toString()
                 } else {
                     pendingImportFileUri.value = data
                 }
@@ -493,6 +576,7 @@ private fun MoodbandRoot(
     deepLinkTarget: String?,
     onConsumeDeepLink: () -> Unit,
     onImportMoodbandUri: (Uri) -> Unit,
+    onHandleObserverUri: (String) -> Unit,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -622,6 +706,7 @@ private fun MoodbandRoot(
                     onNavigateToMedications = { navController.navigate(Routes.MEDICATIONS) },
                     onNavigateToExport = { navController.navigate(Routes.EXPORT) },
                     onImportMoodbandUri = onImportMoodbandUri,
+                    onHandleObserverUri = onHandleObserverUri,
                 )
             }
             composable(Routes.INDICATORS) {

@@ -47,6 +47,15 @@
                     android:scheme="moodband"
                     android:host="config" />
             </intent-filter>
+            <!-- Single-day Observer override deep link (Observer -> Primary) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="moodband"
+                    android:host="obs" />
+            </intent-filter>
             <!-- .moodband file open via custom MIME type -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

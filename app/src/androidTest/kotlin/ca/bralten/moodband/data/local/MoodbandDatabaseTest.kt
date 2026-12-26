@@ -7,6 +7,9 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import ca.bralten.moodband.data.exchange.MoodbandFileCodec
+import ca.bralten.moodband.data.exchange.SingleDayObsCodec
+import ca.bralten.moodband.data.exchange.SingleDayObsParseResult
 import ca.bralten.moodband.data.repository.MedicationRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
 import ca.bralten.moodband.data.repository.ObserverLogRepository
@@ -632,5 +635,113 @@ class MoodbandDatabaseTest {
         val passLoaded = obsRepo.getLog(d1, subjectId, passId)!!
         assertEquals(50, passLoaded.baselineMood)
         assertEquals("Local couch check-in", passLoaded.note)
+    }
+
+    @Test
+    fun singleDayObsImportAndBatchImportCoexistIdempotently() = runBlocking {
+        val obsRepo = ObserverLogRepository(db.observerLogDao(), fixedClock)
+        val subjectId = "subj-sync"
+        val observerId = "obs-partner"
+        val d1 = LocalDate.of(2026, 12, 20)
+        val d2 = LocalDate.of(2026, 12, 21)
+
+        // 1. Import Day 1 via single-day moodband://obs QR link
+        val qrV1 = SingleDayObsCodec.encode(
+            ObserverLog(
+                date = d1,
+                subjectId = subjectId,
+                observerId = observerId,
+                observerLabel = "Partner",
+                baselineMood = 62,
+                transientHigh = null,
+                transientLow = null,
+                note = "Quick QR share",
+                indicatorScores = mapOf(OrthogonalIndicator.IRRITABILITY to 2),
+                unknownIndicatorScores = mapOf("future_ind_z" to 1),
+                createdAtEpochMillis = 1_000L,
+                updatedAtEpochMillis = 2_000L,
+            ),
+        )
+        val parsedV1 = (SingleDayObsCodec.parse(qrV1) as SingleDayObsParseResult.Success).payload
+        val envV1 = SingleDayObsCodec.toBatchEnvelope(parsedV1)
+        val res1 = obsRepo.importObserverBatch(
+            targetSubjectId = subjectId,
+            observerId = envV1.observerId,
+            observerLabel = envV1.observerLabel,
+            incomingLogs = MoodbandFileCodec.toDomainLogs(envV1, subjectId),
+        )
+        assertEquals(1, res1.newCount)
+        assertEquals(0, res1.updatedCount)
+
+        // 2. Import overlapping batch (Day 1 unchanged -> skipped, Day 2 new -> inserted)
+        val res2 = obsRepo.importObserverBatch(
+            targetSubjectId = subjectId,
+            observerId = observerId,
+            observerLabel = "Partner",
+            incomingLogs = listOf(
+                ObserverLog(
+                    date = d1,
+                    subjectId = subjectId,
+                    observerId = observerId,
+                    observerLabel = "Partner",
+                    baselineMood = 62,
+                    transientHigh = null,
+                    transientLow = null,
+                    note = "Quick QR share",
+                    createdAtEpochMillis = 1_000L,
+                    updatedAtEpochMillis = 2_000L,
+                ),
+                ObserverLog(
+                    date = d2,
+                    subjectId = subjectId,
+                    observerId = observerId,
+                    observerLabel = "Partner",
+                    baselineMood = 55,
+                    transientHigh = null,
+                    transientLow = null,
+                    note = "Batch day 2",
+                    createdAtEpochMillis = 3_000L,
+                    updatedAtEpochMillis = 3_000L,
+                ),
+            ),
+        )
+        assertEquals(1, res2.newCount)
+        assertEquals(0, res2.updatedCount)
+        assertEquals(1, res2.skippedCount)
+
+        // 3. Import updated Day 1 via single-day link with newer timestamp
+        val qrV2 = SingleDayObsCodec.encode(
+            ObserverLog(
+                date = d1,
+                subjectId = subjectId,
+                observerId = observerId,
+                observerLabel = "Partner",
+                baselineMood = 70,
+                transientHigh = 78,
+                transientLow = null,
+                note = "Updated QR share",
+                indicatorScores = mapOf(OrthogonalIndicator.IRRITABILITY to 3),
+                unknownIndicatorScores = mapOf("future_ind_z" to 2),
+                createdAtEpochMillis = 1_000L,
+                updatedAtEpochMillis = 4_000L,
+            ),
+        )
+        val parsedV2 = (SingleDayObsCodec.parse(qrV2) as SingleDayObsParseResult.Success).payload
+        val envV2 = SingleDayObsCodec.toBatchEnvelope(parsedV2)
+        val res3 = obsRepo.importObserverBatch(
+            targetSubjectId = subjectId,
+            observerId = envV2.observerId,
+            observerLabel = envV2.observerLabel,
+            incomingLogs = MoodbandFileCodec.toDomainLogs(envV2, subjectId),
+        )
+        assertEquals(0, res3.newCount)
+        assertEquals(1, res3.updatedCount)
+
+        val finalD1 = obsRepo.getLog(d1, subjectId, observerId)!!
+        assertEquals(70, finalD1.baselineMood)
+        assertEquals(78, finalD1.transientHigh)
+        assertEquals("Updated QR share", finalD1.note)
+        assertEquals(mapOf("future_ind_z" to 2), finalD1.unknownIndicatorScores)
+        assertNotNull(obsRepo.getLog(d2, subjectId, observerId))
     }
 }

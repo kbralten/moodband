@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Refresh
@@ -106,6 +107,8 @@ import ca.bralten.moodband.export.GeneratedDebugSleepExport
 import ca.bralten.moodband.export.HealthConnectSleepDebugExporter
 import ca.bralten.moodband.notifications.ReminderScheduler
 import ca.bralten.moodband.ui.common.formatLocalTime
+import ca.bralten.moodband.ui.exchange.PasteObserverLinkDialog
+import ca.bralten.moodband.ui.exchange.QrCodeHelper
 import ca.bralten.moodband.ui.exchange.SeedConfigShareDialog
 import java.time.LocalTime
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -427,6 +430,7 @@ fun SettingsScreen(
     onNavigateToMedications: () -> Unit,
     onNavigateToExport: () -> Unit,
     onImportMoodbandUri: (Uri) -> Unit = {},
+    onHandleObserverUri: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -443,6 +447,8 @@ fun SettingsScreen(
     var showObserverLabelDialog by rememberSaveable { mutableStateOf(false) }
     var showSeedConfigDialog by rememberSaveable { mutableStateOf(false) }
     var showSwitchToObserverDialog by rememberSaveable { mutableStateOf(false) }
+    var showSingleDayIntakeChooser by rememberSaveable { mutableStateOf(false) }
+    var showPasteObsLinkDialog by rememberSaveable { mutableStateOf(false) }
 
     val importFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -1072,6 +1078,29 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickable { showSingleDayIntakeChooser = true }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.settings_scan_single_day_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    stringResource(R.string.settings_scan_single_day_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                        HorizontalDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
                                 .clickable { showSwitchToObserverDialog = true }
                                 .padding(vertical = 10.dp),
                         ) {
@@ -1304,6 +1333,51 @@ fun SettingsScreen(
                 TextButton(onClick = { showSwitchToObserverDialog = false }) {
                     Text(stringResource(R.string.action_cancel))
                 }
+            },
+        )
+    }
+
+    if (showSingleDayIntakeChooser) {
+        AlertDialog(
+            onDismissRequest = { showSingleDayIntakeChooser = false },
+            title = { Text(stringResource(R.string.settings_scan_single_day_dialog_title)) },
+            text = { Text(stringResource(R.string.settings_scan_single_day_dialog_body)) },
+            confirmButton = {
+                Button(onClick = {
+                    showSingleDayIntakeChooser = false
+                    QrCodeHelper.launchQrCodeScanner(
+                        context = context,
+                        onScanned = onHandleObserverUri,
+                        onError = { msg ->
+                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                        },
+                    )
+                }) {
+                    Text(stringResource(R.string.pairing_scan_short))
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { showSingleDayIntakeChooser = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                    TextButton(onClick = {
+                        showSingleDayIntakeChooser = false
+                        showPasteObsLinkDialog = true
+                    }) {
+                        Text(stringResource(R.string.pairing_paste_short))
+                    }
+                }
+            },
+        )
+    }
+
+    if (showPasteObsLinkDialog) {
+        PasteObserverLinkDialog(
+            onDismiss = { showPasteObsLinkDialog = false },
+            onSubmit = { link ->
+                showPasteObsLinkDialog = false
+                onHandleObserverUri(link)
             },
         )
     }
