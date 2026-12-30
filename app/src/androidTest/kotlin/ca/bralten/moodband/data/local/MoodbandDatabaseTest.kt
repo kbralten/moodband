@@ -17,6 +17,7 @@ import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
@@ -269,6 +270,7 @@ class MoodbandDatabaseTest {
                     MoodbandDatabase.MIGRATION_1_2,
                     MoodbandDatabase.MIGRATION_2_3,
                     MoodbandDatabase.MIGRATION_3_4,
+                    MoodbandDatabase.MIGRATION_4_5,
                 )
                 .allowMainThreadQueries()
                 .build()
@@ -349,6 +351,7 @@ class MoodbandDatabaseTest {
                     MoodbandDatabase.MIGRATION_1_2,
                     MoodbandDatabase.MIGRATION_2_3,
                     MoodbandDatabase.MIGRATION_3_4,
+                    MoodbandDatabase.MIGRATION_4_5,
                 )
                 .allowMainThreadQueries()
                 .build()
@@ -470,6 +473,7 @@ class MoodbandDatabaseTest {
                     MoodbandDatabase.MIGRATION_1_2,
                     MoodbandDatabase.MIGRATION_2_3,
                     MoodbandDatabase.MIGRATION_3_4,
+                    MoodbandDatabase.MIGRATION_4_5,
                 )
                 .allowMainThreadQueries()
                 .build()
@@ -743,5 +747,141 @@ class MoodbandDatabaseTest {
         assertEquals("Updated QR share", finalD1.note)
         assertEquals(mapOf("future_ind_z" to 2), finalD1.unknownIndicatorScores)
         assertNotNull(obsRepo.getLog(d2, subjectId, observerId))
+    }
+
+    @Test
+    fun migration4To5PreservesExistingDataAndEnforcesThreePeriodMutualExclusion() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_4_5_test_${System.nanoTime()}.db"
+        try {
+            val helper = FrameworkSQLiteOpenHelperFactory().create(
+                SupportSQLiteOpenHelper.Configuration.builder(context)
+                    .name(dbName)
+                    .callback(
+                        object : SupportSQLiteOpenHelper.Callback(4) {
+                            override fun onCreate(db: SupportSQLiteDatabase) {
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_entries` (`date` TEXT NOT NULL, `baselineMood` INTEGER, `transientHigh` INTEGER, `transientLow` INTEGER, `dailyNote` TEXT NOT NULL, `sleepMinutes` INTEGER, `sleepSource` TEXT NOT NULL, `sleepNote` TEXT NOT NULL, `sleepRemMinutes` INTEGER, `sleepLightMinutes` INTEGER, `sleepDeepMinutes` INTEGER, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`date`))",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `medication_masters` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `unit` TEXT NOT NULL, `isScheduled` INTEGER NOT NULL, `scheduledDefaultDose` REAL, `scheduledDefaultNote` TEXT NOT NULL, `isPrn` INTEGER NOT NULL, `prnSingleDose` REAL, `sortOrder` INTEGER NOT NULL, `isArchived` INTEGER NOT NULL)",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_medication_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `entryDate` TEXT NOT NULL, `masterMedicationId` INTEGER, `medicationNameSnapshot` TEXT NOT NULL, `unitSnapshot` TEXT NOT NULL, `doseType` TEXT NOT NULL, `taken` INTEGER NOT NULL, `totalDose` REAL NOT NULL, `prnDoseCount` INTEGER NOT NULL, `timingNote` TEXT NOT NULL, FOREIGN KEY(`entryDate`) REFERENCES `daily_entries`(`date`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_daily_medication_logs_entryDate` ON `daily_medication_logs` (`entryDate`)",
+                                )
+                                db.execSQL(
+                                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_daily_medication_logs_entryDate_masterMedicationId_doseType` ON `daily_medication_logs` (`entryDate`, `masterMedicationId`, `doseType`)",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `daily_indicator_logs` (`entryDate` TEXT NOT NULL, `indicatorId` TEXT NOT NULL, `severity` INTEGER NOT NULL, PRIMARY KEY(`entryDate`, `indicatorId`), FOREIGN KEY(`entryDate`) REFERENCES `daily_entries`(`date`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_daily_indicator_logs_entryDate` ON `daily_indicator_logs` (`entryDate`)",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `observer_profiles` (`observerId` TEXT NOT NULL, `displayLabel` TEXT NOT NULL, `isLocalPassThePhone` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`observerId`))",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `observer_entries` (`logDate` TEXT NOT NULL, `subjectId` TEXT NOT NULL, `observerId` TEXT NOT NULL, `baselineMood` INTEGER, `transientHigh` INTEGER, `transientLow` INTEGER, `note` TEXT NOT NULL, `observerLabelSnapshot` TEXT NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`logDate`, `subjectId`, `observerId`))",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_observer_entries_subjectId_logDate` ON `observer_entries` (`subjectId`, `logDate`)",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_observer_entries_observerId_logDate` ON `observer_entries` (`observerId`, `logDate`)",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_observer_entries_logDate` ON `observer_entries` (`logDate`)",
+                                )
+                                db.execSQL(
+                                    "CREATE TABLE IF NOT EXISTS `observer_indicator_logs` (`logDate` TEXT NOT NULL, `subjectId` TEXT NOT NULL, `observerId` TEXT NOT NULL, `indicatorId` TEXT NOT NULL, `severity` INTEGER NOT NULL, `isUnknownIndicator` INTEGER NOT NULL, PRIMARY KEY(`logDate`, `subjectId`, `observerId`, `indicatorId`), FOREIGN KEY(`logDate`, `subjectId`, `observerId`) REFERENCES `observer_entries`(`logDate`, `subjectId`, `observerId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_observer_indicator_logs_logDate_subjectId_observerId` ON `observer_indicator_logs` (`logDate`, `subjectId`, `observerId`)",
+                                )
+                                db.execSQL(
+                                    "CREATE INDEX IF NOT EXISTS `index_observer_indicator_logs_isUnknownIndicator` ON `observer_indicator_logs` (`isUnknownIndicator`)",
+                                )
+                                db.execSQL(
+                                    "INSERT INTO `daily_entries` VALUES ('2026-12-28', 54, 66, 44, 'Legacy full day', 420, 'MANUAL', '', NULL, NULL, NULL, 1000, 1000)",
+                                )
+                                db.execSQL(
+                                    "INSERT INTO `observer_entries` VALUES ('2026-12-28', 's1', 'o1', 58, NULL, NULL, 'Legacy obs', 'Partner', 1000, 1000)",
+                                )
+                            }
+
+                            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                        },
+                    )
+                    .build(),
+            )
+            helper.writableDatabase.close()
+
+            val migratedDb = Room.databaseBuilder(context, MoodbandDatabase::class.java, dbName)
+                .addMigrations(
+                    MoodbandDatabase.MIGRATION_1_2,
+                    MoodbandDatabase.MIGRATION_2_3,
+                    MoodbandDatabase.MIGRATION_3_4,
+                    MoodbandDatabase.MIGRATION_4_5,
+                )
+                .allowMainThreadQueries()
+                .build()
+            try {
+                val migratedMoodRepo = MoodLogRepository(migratedDb.dailyLogDao(), fixedClock)
+                val migratedObsRepo = ObserverLogRepository(migratedDb.observerLogDao(), fixedClock)
+                val d = LocalDate.of(2026, 12, 28)
+
+                val legacy = migratedMoodRepo.getLogForDate(d)!!
+                assertEquals(MoodLoggingMode.FULL_DAY, legacy.moodMode)
+                assertEquals(54, legacy.baselineMood)
+                assertEquals(66, legacy.transientHigh)
+                assertNull(legacy.morningMood)
+
+                val legacyObs = migratedObsRepo.getLog(d, "s1", "o1")!!
+                assertEquals(MoodLoggingMode.FULL_DAY, legacyObs.moodMode)
+                assertEquals(58, legacyObs.baselineMood)
+
+                // Switch Primary to THREE_PERIOD -> strips baseline & transients
+                migratedMoodRepo.saveDailyLog(
+                    legacy.copy(
+                        moodMode = MoodLoggingMode.THREE_PERIOD,
+                        morningMood = 40,
+                        afternoonMood = 50,
+                        eveningMood = 60,
+                    ),
+                )
+                val threePeriod = migratedMoodRepo.getLogForDate(d)!!
+                assertEquals(MoodLoggingMode.THREE_PERIOD, threePeriod.moodMode)
+                assertNull(threePeriod.baselineMood)
+                assertNull(threePeriod.transientHigh)
+                assertNull(threePeriod.transientLow)
+                assertEquals(40, threePeriod.morningMood)
+                assertEquals(50, threePeriod.afternoonMood)
+                assertEquals(60, threePeriod.eveningMood)
+
+                // Switch Observer to THREE_PERIOD -> strips baseline
+                migratedObsRepo.saveObserverLog(
+                    legacyObs.copy(
+                        moodMode = MoodLoggingMode.THREE_PERIOD,
+                        morningMood = 42,
+                        afternoonMood = null,
+                        eveningMood = 62,
+                    ),
+                )
+                val threePeriodObs = migratedObsRepo.getLog(d, "s1", "o1")!!
+                assertEquals(MoodLoggingMode.THREE_PERIOD, threePeriodObs.moodMode)
+                assertNull(threePeriodObs.baselineMood)
+                assertEquals(42, threePeriodObs.morningMood)
+                assertNull(threePeriodObs.afternoonMood)
+                assertEquals(62, threePeriodObs.eveningMood)
+            } finally {
+                migratedDb.close()
+            }
+        } finally {
+            context.deleteDatabase(dbName)
+        }
     }
 }

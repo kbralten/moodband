@@ -90,14 +90,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ca.bralten.moodband.R
 import ca.bralten.moodband.data.health.HealthConnectAvailability
 import ca.bralten.moodband.domain.model.DailyMedicationLog
+import ca.bralten.moodband.domain.model.DayPeriod
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.domain.mood.FieveDunnerScale
+import ca.bralten.moodband.domain.mood.MoodPeriodFormatting
 import ca.bralten.moodband.ui.common.formatDurationCompact
 import ca.bralten.moodband.ui.common.formatLocalTime
 import ca.bralten.moodband.ui.theme.LocalChartPalette
@@ -108,8 +111,9 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
-private enum class PickerKind { BASELINE, HIGH, LOW }
+private enum class PickerKind { BASELINE, HIGH, LOW, MORNING, AFTERNOON, EVENING }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -135,6 +139,8 @@ fun DailyLogScreen(
     var showAdditionalMedSheet by rememberSaveable { mutableStateOf(false) }
     var showSleepOverrideDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteObserverDialog by rememberSaveable { mutableStateOf(false) }
+    var showSwitchToThreeDialog by rememberSaveable { mutableStateOf(false) }
+    var showSwitchToFullDialog by rememberSaveable { mutableStateOf(false) }
 
     val hcPermissionLauncher = rememberLauncherForActivityResult(
         contract = PermissionController.createRequestPermissionResultContract(),
@@ -260,9 +266,13 @@ fun DailyLogScreen(
 
             item(key = "mood_card") {
                 MoodEntryCard(
+                    moodMode = state.moodMode,
                     baselineMood = state.baselineMood,
                     transientHigh = state.transientHigh,
                     transientLow = state.transientLow,
+                    morningMood = state.morningMood,
+                    afternoonMood = state.afternoonMood,
+                    eveningMood = state.eveningMood,
                     dailyNote = state.dailyNote,
                     onPickBaseline = { activePickerKind = PickerKind.BASELINE.name },
                     onPickHigh = {
@@ -277,6 +287,34 @@ fun DailyLogScreen(
                     },
                     onClearHigh = { viewModel.setTransientHigh(null) },
                     onClearLow = { viewModel.setTransientLow(null) },
+                    onPickPeriod = { period ->
+                        activePickerKind = when (period) {
+                            DayPeriod.MORNING -> PickerKind.MORNING.name
+                            DayPeriod.AFTERNOON -> PickerKind.AFTERNOON.name
+                            DayPeriod.EVENING -> PickerKind.EVENING.name
+                            DayPeriod.FULL_DAY -> PickerKind.BASELINE.name
+                        }
+                    },
+                    onClearPeriod = { period -> viewModel.setPeriodMood(period, null) },
+                    onRequestSwitchToThreePeriod = {
+                        if (state.transientHigh != null || state.transientLow != null) {
+                            showSwitchToThreeDialog = true
+                        } else {
+                            viewModel.switchToThreePeriodMode()
+                        }
+                    },
+                    onRequestSwitchToFullDay = {
+                        val filledCount = listOfNotNull(
+                            state.morningMood,
+                            state.afternoonMood,
+                            state.eveningMood,
+                        ).size
+                        if (filledCount >= 2) {
+                            showSwitchToFullDialog = true
+                        } else {
+                            viewModel.switchToFullDayMode()
+                        }
+                    },
                     onDailyNoteChange = { viewModel.setDailyNote(it) },
                 )
             }
@@ -324,6 +362,8 @@ fun DailyLogScreen(
                 MedicationsEntryCard(
                     medicationLogs = state.medicationLogs,
                     activeMasters = state.activeMedMasters,
+                    isScheduledMedsDeferred = state.isScheduledMedsDeferred,
+                    onPopulateDeferredMeds = { viewModel.populateDeferredScheduledMedsNow() },
                     onToggleScheduled = { viewModel.toggleScheduledMedication(it) },
                     onAddPrnDose = { viewModel.addPrnDose(it) },
                     onEditMedLog = { editingMedKey = medKey(it) },
@@ -363,7 +403,11 @@ fun DailyLogScreen(
             if (state.preferences.passThePhoneObserverEnabled || state.observerEntry != null) {
                 item(key = "observer_card") {
                     ObserverComparisonCard(
+                        selfMoodMode = state.moodMode,
                         selfBaselineMood = state.baselineMood,
+                        selfMorningMood = state.morningMood,
+                        selfAfternoonMood = state.afternoonMood,
+                        selfEveningMood = state.eveningMood,
                         observerEntry = state.observerEntry,
                         onHandOff = { onOpenPassThePhoneObserver(state.selectedDate) },
                         onDelete = { showDeleteObserverDialog = true },
@@ -375,6 +419,9 @@ fun DailyLogScreen(
 
     val activeMoodPicker = when (activePickerKind) {
         PickerKind.BASELINE.name -> MoodPickerMode.Baseline
+        PickerKind.MORNING.name -> MoodPickerMode.Period(DayPeriod.MORNING)
+        PickerKind.AFTERNOON.name -> MoodPickerMode.Period(DayPeriod.AFTERNOON)
+        PickerKind.EVENING.name -> MoodPickerMode.Period(DayPeriod.EVENING)
         PickerKind.HIGH.name -> state.baselineMood?.let { MoodPickerMode.TransientHigh(it) }
         PickerKind.LOW.name -> state.baselineMood?.let { MoodPickerMode.TransientLow(it) }
         else -> null
@@ -382,6 +429,12 @@ fun DailyLogScreen(
     activeMoodPicker?.let { mode ->
         val initial = when (mode) {
             MoodPickerMode.Baseline -> state.baselineMood
+            is MoodPickerMode.Period -> when (mode.period) {
+                DayPeriod.MORNING -> state.morningMood
+                DayPeriod.AFTERNOON -> state.afternoonMood
+                DayPeriod.EVENING -> state.eveningMood
+                DayPeriod.FULL_DAY -> state.baselineMood
+            }
             is MoodPickerMode.TransientHigh -> state.transientHigh
             is MoodPickerMode.TransientLow -> state.transientLow
         }
@@ -392,10 +445,63 @@ fun DailyLogScreen(
             onConfirm = { score ->
                 when (mode) {
                     MoodPickerMode.Baseline -> viewModel.setBaselineMood(score)
+                    is MoodPickerMode.Period -> viewModel.setPeriodMood(mode.period, score)
                     is MoodPickerMode.TransientHigh -> viewModel.setTransientHigh(score)
                     is MoodPickerMode.TransientLow -> viewModel.setTransientLow(score)
                 }
                 activePickerKind = null
+            },
+        )
+    }
+
+    if (showSwitchToThreeDialog) {
+        AlertDialog(
+            onDismissRequest = { showSwitchToThreeDialog = false },
+            title = { Text(stringResource(R.string.dialog_switch_to_three_title)) },
+            text = { Text(stringResource(R.string.dialog_switch_to_three_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSwitchToThreeDialog = false
+                        viewModel.switchToThreePeriodMode()
+                    },
+                ) {
+                    Text(stringResource(R.string.action_switch))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSwitchToThreeDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showSwitchToFullDialog) {
+        val roundedMean = listOfNotNull(state.morningMood, state.afternoonMood, state.eveningMood)
+            .takeIf { it.isNotEmpty() }
+            ?.average()
+            ?.roundToInt()
+            ?.toString()
+            ?: "—"
+        AlertDialog(
+            onDismissRequest = { showSwitchToFullDialog = false },
+            title = { Text(stringResource(R.string.dialog_switch_to_full_title)) },
+            text = { Text(stringResource(R.string.dialog_switch_to_full_body, roundedMean)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSwitchToFullDialog = false
+                        viewModel.switchToFullDayMode()
+                    },
+                ) {
+                    Text(stringResource(R.string.action_switch))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSwitchToFullDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             },
         )
     }
@@ -688,15 +794,23 @@ private fun DateNavigationHeader(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MoodEntryCard(
+    moodMode: MoodLoggingMode,
     baselineMood: Int?,
     transientHigh: Int?,
     transientLow: Int?,
+    morningMood: Int?,
+    afternoonMood: Int?,
+    eveningMood: Int?,
     dailyNote: String,
     onPickBaseline: () -> Unit,
     onPickHigh: () -> Unit,
     onPickLow: () -> Unit,
     onClearHigh: () -> Unit,
     onClearLow: () -> Unit,
+    onPickPeriod: (DayPeriod) -> Unit,
+    onClearPeriod: (DayPeriod) -> Unit,
+    onRequestSwitchToThreePeriod: () -> Unit,
+    onRequestSwitchToFullDay: () -> Unit,
     onDailyNoteChange: (String) -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -709,128 +823,240 @@ private fun MoodEntryCard(
                 style = MaterialTheme.typography.titleMedium,
             )
 
-            val scoreColor = baselineMood?.let { moodScoreColor(it) } ?: MaterialTheme.colorScheme.surfaceVariant
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (baselineMood != null) scoreColor.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
-                ),
-                color = if (baselineMood != null) scoreColor.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onPickBaseline)
-                    .testTag("baseline_mood_selector"),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(14.dp),
+            if (moodMode == MoodLoggingMode.FULL_DAY) {
+                val scoreColor = baselineMood?.let { moodScoreColor(it) } ?: MaterialTheme.colorScheme.surfaceVariant
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (baselineMood != null) scoreColor.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    color = if (baselineMood != null) scoreColor.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onPickBaseline)
+                        .testTag("baseline_mood_selector"),
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (baselineMood != null) scoreColor else MaterialTheme.colorScheme.surfaceVariant),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(14.dp),
                     ) {
-                        Text(
-                            text = baselineMood?.toString() ?: "—",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = if (baselineMood != null) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Bold,
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (baselineMood != null) scoreColor else MaterialTheme.colorScheme.surfaceVariant),
+                        ) {
+                            Text(
+                                text = baselineMood?.toString() ?: "—",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = if (baselineMood != null) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.log_baseline_mood),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = baselineMood?.let { FieveDunnerScale.describeScore(it) }
+                                    ?: stringResource(R.string.log_tap_choose_anchor),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = stringResource(R.string.cd_edit_baseline_mood),
+                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.log_baseline_mood),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = baselineMood?.let { FieveDunnerScale.describeScore(it) }
-                                ?: stringResource(R.string.log_tap_choose_anchor),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = stringResource(R.string.cd_edit_baseline_mood),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
                 }
-            }
 
-            Text(
-                text = stringResource(R.string.log_transients_label),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val canPickHigh = baselineMood != null && baselineMood < FieveDunnerScale.MAX_SCORE
-                if (transientHigh != null) {
-                    InputChip(
-                        selected = true,
-                        onClick = onPickHigh,
-                        label = { Text("High: $transientHigh") },
-                        leadingIcon = {
+                Text(
+                    text = stringResource(R.string.log_transients_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val canPickHigh = baselineMood != null && baselineMood < FieveDunnerScale.MAX_SCORE
+                    if (transientHigh != null) {
+                        InputChip(
+                            selected = true,
+                            onClick = onPickHigh,
+                            label = { Text("High: $transientHigh") },
+                            leadingIcon = {
+                                Icon(Icons.AutoMirrored.Outlined.TrendingUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = stringResource(R.string.cd_clear_transient_high),
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable(onClick = onClearHigh),
+                                )
+                            },
+                        )
+                    } else {
+                        OutlinedButton(
+                            onClick = onPickHigh,
+                            enabled = canPickHigh,
+                            modifier = Modifier.testTag("add_transient_high_btn"),
+                        ) {
                             Icon(Icons.AutoMirrored.Outlined.TrendingUp, contentDescription = null, modifier = Modifier.size(18.dp))
-                        },
-                        trailingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = stringResource(R.string.cd_clear_transient_high),
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable(onClick = onClearHigh),
-                            )
-                        },
-                    )
-                } else {
-                    OutlinedButton(
-                        onClick = onPickHigh,
-                        enabled = canPickHigh,
-                        modifier = Modifier.testTag("add_transient_high_btn"),
-                    ) {
-                        Icon(Icons.AutoMirrored.Outlined.TrendingUp, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.log_add_high))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.log_add_high))
+                        }
+                    }
+
+                    val canPickLow = baselineMood != null && baselineMood > FieveDunnerScale.MIN_SCORE
+                    if (transientLow != null) {
+                        InputChip(
+                            selected = true,
+                            onClick = onPickLow,
+                            label = { Text("Low: $transientLow") },
+                            leadingIcon = {
+                                Icon(Icons.AutoMirrored.Outlined.TrendingDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = stringResource(R.string.cd_clear_transient_low),
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable(onClick = onClearLow),
+                                )
+                            },
+                        )
+                    } else {
+                        OutlinedButton(
+                            onClick = onPickLow,
+                            enabled = canPickLow,
+                            modifier = Modifier.testTag("add_transient_low_btn"),
+                        ) {
+                            Icon(Icons.AutoMirrored.Outlined.TrendingDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.log_add_low))
+                        }
                     }
                 }
 
-                val canPickLow = baselineMood != null && baselineMood > FieveDunnerScale.MIN_SCORE
-                if (transientLow != null) {
-                    InputChip(
-                        selected = true,
-                        onClick = onPickLow,
-                        label = { Text("Low: $transientLow") },
-                        leadingIcon = {
-                            Icon(Icons.AutoMirrored.Outlined.TrendingDown, contentDescription = null, modifier = Modifier.size(18.dp))
-                        },
-                        trailingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = stringResource(R.string.cd_clear_transient_low),
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable(onClick = onClearLow),
-                            )
-                        },
-                    )
-                } else {
-                    OutlinedButton(
-                        onClick = onPickLow,
-                        enabled = canPickLow,
-                        modifier = Modifier.testTag("add_transient_low_btn"),
+                TextButton(
+                    onClick = onRequestSwitchToThreePeriod,
+                    modifier = Modifier.testTag("switch_to_three_period_btn"),
+                ) {
+                    Text(stringResource(R.string.period_switch_to_three))
+                }
+            } else {
+                val dailyMean = MoodPeriodFormatting.computeDailyMean(
+                    mode = MoodLoggingMode.THREE_PERIOD,
+                    baseline = null,
+                    morning = morningMood,
+                    afternoon = afternoonMood,
+                    evening = eveningMood,
+                )
+                if (dailyMean != null) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
                     ) {
-                        Icon(Icons.AutoMirrored.Outlined.TrendingDown, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.log_add_low))
+                        Text(
+                            text = stringResource(
+                                R.string.period_daily_mean,
+                                MoodPeriodFormatting.formatMeanCompact(dailyMean),
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
                     }
+                }
+
+                val slots = listOf(
+                    Triple(DayPeriod.MORNING, stringResource(R.string.period_morning_title), morningMood),
+                    Triple(DayPeriod.AFTERNOON, stringResource(R.string.period_afternoon_title), afternoonMood),
+                    Triple(DayPeriod.EVENING, stringResource(R.string.period_evening_title), eveningMood),
+                )
+                for ((period, label, score) in slots) {
+                    val slotColor = score?.let { moodScoreColor(it) } ?: MaterialTheme.colorScheme.surfaceVariant
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (score != null) slotColor.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                        color = if (score != null) slotColor.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPickPeriod(period) }
+                            .testTag("period_slot_${period.name}"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(12.dp),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (score != null) slotColor else MaterialTheme.colorScheme.surfaceVariant),
+                            ) {
+                                Text(
+                                    text = score?.toString() ?: "—",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (score != null) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = score?.let { FieveDunnerScale.describeScore(it) }
+                                        ?: stringResource(R.string.period_not_logged),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (score != null) FontWeight.Medium else FontWeight.Normal,
+                                )
+                            }
+                            if (score != null) {
+                                IconButton(onClick = { onClearPeriod(period) }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = stringResource(R.string.cd_clear_period, period.displayName),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                TextButton(
+                    onClick = onRequestSwitchToFullDay,
+                    modifier = Modifier.testTag("switch_to_full_day_btn"),
+                ) {
+                    Text(stringResource(R.string.period_switch_to_full))
                 }
             }
 
@@ -1167,6 +1393,8 @@ private fun SleepStageMetric(
 private fun MedicationsEntryCard(
     medicationLogs: List<DailyMedicationLog>,
     activeMasters: List<MedicationMaster>,
+    isScheduledMedsDeferred: Boolean,
+    onPopulateDeferredMeds: () -> Unit,
     onToggleScheduled: (DailyMedicationLog) -> Unit,
     onAddPrnDose: (MedicationMaster) -> Unit,
     onEditMedLog: (DailyMedicationLog) -> Unit,
@@ -1199,7 +1427,30 @@ private fun MedicationsEntryCard(
                 }
             }
 
-            if (scheduledLogs.isEmpty() && prnLogs.isEmpty() && prnMasters.isEmpty()) {
+            if (isScheduledMedsDeferred) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(12.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.log_meds_deferred_banner),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        TextButton(
+                            onClick = onPopulateDeferredMeds,
+                            modifier = Modifier.testTag("populate_deferred_meds_btn"),
+                        ) {
+                            Text(stringResource(R.string.log_meds_log_now_btn))
+                        }
+                    }
+                }
+            } else if (scheduledLogs.isEmpty() && prnLogs.isEmpty() && prnMasters.isEmpty()) {
                 Text(
                     text = stringResource(R.string.log_meds_empty),
                     style = MaterialTheme.typography.bodyMedium,
@@ -1493,7 +1744,11 @@ internal fun formatDose(dose: Double, unit: String): String {
 
 @Composable
 private fun ObserverComparisonCard(
+    selfMoodMode: MoodLoggingMode,
     selfBaselineMood: Int?,
+    selfMorningMood: Int?,
+    selfAfternoonMood: Int?,
+    selfEveningMood: Int?,
     observerEntry: ObserverLog?,
     onHandOff: () -> Unit,
     onDelete: () -> Unit,
@@ -1538,11 +1793,27 @@ private fun ObserverComparisonCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                val moodGap = if (selfBaselineMood != null && observerEntry.baselineMood != null) {
-                    abs(selfBaselineMood - observerEntry.baselineMood)
-                } else {
-                    null
-                }
+                val selfMean = MoodPeriodFormatting.computeDailyMean(
+                    mode = selfMoodMode,
+                    baseline = selfBaselineMood,
+                    morning = selfMorningMood,
+                    afternoon = selfAfternoonMood,
+                    evening = selfEveningMood,
+                )
+                val obsMean = observerEntry.dailyMoodMean
+                val signedGap = MoodPeriodFormatting.computeSelfMinusObserverDiff(
+                    selfMode = selfMoodMode,
+                    selfBaseline = selfBaselineMood,
+                    selfMorning = selfMorningMood,
+                    selfAfternoon = selfAfternoonMood,
+                    selfEvening = selfEveningMood,
+                    obsMode = observerEntry.moodMode,
+                    obsBaseline = observerEntry.baselineMood,
+                    obsMorning = observerEntry.morningMood,
+                    obsAfternoon = observerEntry.afternoonMood,
+                    obsEvening = observerEntry.eveningMood,
+                )
+                val moodGap = signedGap?.let { abs(it).roundToInt() }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1564,11 +1835,22 @@ private fun ObserverComparisonCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = selfBaselineMood?.toString() ?: "—",
+                                text = selfMean?.let { MoodPeriodFormatting.formatMeanCompact(it) } ?: "—",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
                             )
+                            if (selfMoodMode == MoodLoggingMode.THREE_PERIOD) {
+                                Text(
+                                    text = MoodPeriodFormatting.formatThreePeriodSummary(
+                                        selfMorningMood,
+                                        selfAfternoonMood,
+                                        selfEveningMood,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
 
@@ -1589,11 +1871,22 @@ private fun ObserverComparisonCard(
                                 color = palette.observerAccent,
                             )
                             Text(
-                                text = observerEntry.baselineMood?.toString() ?: "—",
+                                text = obsMean?.let { MoodPeriodFormatting.formatMeanCompact(it) } ?: "—",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.observerAccent,
                             )
+                            if (observerEntry.moodMode == MoodLoggingMode.THREE_PERIOD) {
+                                Text(
+                                    text = MoodPeriodFormatting.formatThreePeriodSummary(
+                                        observerEntry.morningMood,
+                                        observerEntry.afternoonMood,
+                                        observerEntry.eveningMood,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.observerAccent,
+                                )
+                            }
                         }
                     }
                 }

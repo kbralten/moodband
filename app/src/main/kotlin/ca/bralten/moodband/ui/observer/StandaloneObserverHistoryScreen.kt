@@ -1,6 +1,7 @@
 package ca.bralten.moodband.ui.observer
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,8 +51,10 @@ import androidx.lifecycle.viewModelScope
 import ca.bralten.moodband.R
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.ObserverLogRepository
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
+import ca.bralten.moodband.domain.mood.MoodPeriodFormatting
 import ca.bralten.moodband.ui.exchange.SingleDayObsShareDialog
 import ca.bralten.moodband.ui.theme.LocalChartPalette
 import java.time.Clock
@@ -261,7 +264,8 @@ fun StandaloneObserverHistoryScreen(
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = if (isToday || entry != null) FontWeight.Bold else FontWeight.Normal,
                                                 )
-                                                if (entry?.baselineMood != null) {
+                                                val cellScore = entry?.roundedDailyMoodMean
+                                                if (cellScore != null) {
                                                     Box(
                                                         contentAlignment = Alignment.Center,
                                                         modifier = Modifier
@@ -274,11 +278,36 @@ fun StandaloneObserverHistoryScreen(
                                                             ),
                                                     ) {
                                                         Text(
-                                                            text = entry.baselineMood.toString(),
+                                                            text = cellScore.toString(),
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = palette.observerAccent,
                                                             fontWeight = FontWeight.Bold,
                                                         )
+                                                    }
+                                                    if (entry.moodMode == MoodLoggingMode.THREE_PERIOD) {
+                                                        Row(
+                                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                            modifier = Modifier.padding(top = 1.5.dp),
+                                                        ) {
+                                                            for (filled in listOf(
+                                                                entry.morningMood != null,
+                                                                entry.afternoonMood != null,
+                                                                entry.eveningMood != null,
+                                                            )) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(3.5.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(
+                                                                            if (filled) {
+                                                                                palette.observerAccent
+                                                                            } else {
+                                                                                palette.observerAccent.copy(alpha = 0.25f)
+                                                                            },
+                                                                        ),
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 } else if (entry != null) {
                                                     Box(
@@ -352,7 +381,7 @@ fun StandaloneObserverHistoryScreen(
                                 ),
                         ) {
                             Text(
-                                text = entry.baselineMood?.toString() ?: "—",
+                                text = entry.roundedDailyMoodMean?.toString() ?: "—",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = palette.observerAccent,
                                 fontWeight = FontWeight.Bold,
@@ -368,7 +397,17 @@ fun StandaloneObserverHistoryScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                             )
-                            if (entry.transientHigh != null || entry.transientLow != null) {
+                            if (entry.moodMode == MoodLoggingMode.THREE_PERIOD) {
+                                Text(
+                                    text = MoodPeriodFormatting.formatThreePeriodSummary(
+                                        entry.morningMood,
+                                        entry.afternoonMood,
+                                        entry.eveningMood,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.observerAccent,
+                                )
+                            } else if (entry.transientHigh != null || entry.transientLow != null) {
                                 Text(
                                     text = buildString {
                                         append("Swings: ")

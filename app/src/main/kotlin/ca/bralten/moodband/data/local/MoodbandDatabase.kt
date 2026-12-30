@@ -27,7 +27,7 @@ import ca.bralten.moodband.data.local.entity.ObserverProfileEntity
         ObserverEntryEntity::class,
         ObserverIndicatorLogEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class MoodbandDatabase : RoomDatabase() {
@@ -86,13 +86,26 @@ abstract class MoodbandDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `daily_entries` ADD COLUMN `moodMode` TEXT NOT NULL DEFAULT 'FULL_DAY'")
+                db.execSQL("ALTER TABLE `daily_entries` ADD COLUMN `morningMood` INTEGER")
+                db.execSQL("ALTER TABLE `daily_entries` ADD COLUMN `afternoonMood` INTEGER")
+                db.execSQL("ALTER TABLE `daily_entries` ADD COLUMN `eveningMood` INTEGER")
+                db.execSQL("ALTER TABLE `observer_entries` ADD COLUMN `moodMode` TEXT NOT NULL DEFAULT 'FULL_DAY'")
+                db.execSQL("ALTER TABLE `observer_entries` ADD COLUMN `morningMood` INTEGER")
+                db.execSQL("ALTER TABLE `observer_entries` ADD COLUMN `afternoonMood` INTEGER")
+                db.execSQL("ALTER TABLE `observer_entries` ADD COLUMN `eveningMood` INTEGER")
+            }
+        }
+
         fun create(context: Context): MoodbandDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 MoodbandDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 // Keep SQLite in a single primary DB file for reliable Android Auto Backup.
                 .setJournalMode(JournalMode.TRUNCATE)
                 .build()

@@ -17,9 +17,13 @@ import ca.bralten.moodband.MainActivity
 import ca.bralten.moodband.MoodbandApplication
 import ca.bralten.moodband.R
 import ca.bralten.moodband.domain.model.AppModality
+import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.ManualSleepReminderMode
+import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.domain.model.UserPreferences
+import ca.bralten.moodband.domain.mood.MoodPeriodFormatting
+import ca.bralten.moodband.domain.time.EffectiveDateResolver
 import java.time.LocalTime
 import java.time.ZonedDateTime
 import kotlinx.coroutines.CoroutineScope
@@ -176,6 +180,40 @@ class ReminderScheduler(private val context: Context) {
     }
 }
 
+object ReminderCompletenessEvaluator {
+    fun shouldPostPrimaryMoodReminder(
+        prefs: UserPreferences,
+        logForEffectiveDay: DailyLog?,
+    ): Boolean {
+        if (prefs.appModality != AppModality.PRIMARY || !prefs.moodReminderEnabled) return false
+        if (logForEffectiveDay == null) return true
+        return !MoodPeriodFormatting.isDayMoodComplete(
+            mode = logForEffectiveDay.moodMode,
+            baseline = logForEffectiveDay.baselineMood,
+            morning = logForEffectiveDay.morningMood,
+            afternoon = logForEffectiveDay.afternoonMood,
+            evening = logForEffectiveDay.eveningMood,
+            threePeriodRule = prefs.threePeriodReminderMode,
+        )
+    }
+
+    fun shouldPostStandaloneObserverReminder(
+        prefs: UserPreferences,
+        logForEffectiveDay: ObserverLog?,
+    ): Boolean {
+        if (prefs.appModality != AppModality.STANDALONE_OBSERVER || !prefs.observerReminderEnabled) return false
+        if (logForEffectiveDay == null) return true
+        return !MoodPeriodFormatting.isDayMoodComplete(
+            mode = logForEffectiveDay.moodMode,
+            baseline = logForEffectiveDay.baselineMood,
+            morning = logForEffectiveDay.morningMood,
+            afternoon = logForEffectiveDay.afternoonMood,
+            evening = logForEffectiveDay.eveningMood,
+            threePeriodRule = prefs.standaloneThreePeriodReminderMode,
+        )
+    }
+}
+
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         ReminderConstants.createNotificationChannels(context)
@@ -189,18 +227,51 @@ class ReminderReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val app = context.applicationContext as? MoodbandApplication
-                val prefs = app?.container?.preferencesRepository?.getCurrent() ?: UserPreferences()
-                app?.container?.reminderScheduler?.syncSchedules(prefs)
+                val container = app?.container
+                val prefs = container?.preferencesRepository?.getCurrent() ?: UserPreferences()
+                container?.reminderScheduler?.syncSchedules(prefs)
 
                 val shouldPost = when (target) {
-                    ReminderConstants.TARGET_OBSERVER ->
-                        prefs.appModality == AppModality.STANDALONE_OBSERVER && prefs.observerReminderEnabled
+                    ReminderConstants.TARGET_OBSERVER -> {
+                        if (prefs.appModality != AppModality.STANDALONE_OBSERVER || !prefs.observerReminderEnabled) {
+                            false
+                        } else if (container == null) {
+                            true
+                        } else {
+                            val now = ZonedDateTime.now(container.clock)
+                            val effectiveDate = EffectiveDateResolver.effectiveLogDate(
+                                now,
+                                prefs.standaloneOvernightCutoffTime,
+                            )
+                            val subjectId = prefs.pairedSubjectId.orEmpty()
+                            val observerId = prefs.standaloneObserverId
+                            val existing = if (subjectId.isNotBlank() && observerId.isNotBlank()) {
+                                container.observerLogRepository.getLog(effectiveDate, subjectId, observerId)
+                            } else {
+                                null
+                            }
+                            ReminderCompletenessEvaluator.shouldPostStandaloneObserverReminder(prefs, existing)
+                        }
+                    }
                     ReminderConstants.TARGET_SLEEP ->
                         prefs.appModality == AppModality.PRIMARY &&
                             prefs.sleepTrackingMode == SleepTrackingMode.MANUAL &&
                             prefs.manualSleepReminderMode == ManualSleepReminderMode.MORNING_REMINDER
-                    else ->
-                        prefs.appModality == AppModality.PRIMARY && prefs.moodReminderEnabled
+                    else -> {
+                        if (prefs.appModality != AppModality.PRIMARY || !prefs.moodReminderEnabled) {
+                            false
+                        } else if (container == null) {
+                            true
+                        } else {
+                            val now = ZonedDateTime.now(container.clock)
+                            val effectiveDate = EffectiveDateResolver.effectiveLogDate(
+                                now,
+                                prefs.overnightCutoffTime,
+                            )
+                            val existing = container.moodLogRepository.getLogForDate(effectiveDate)
+                            ReminderCompletenessEvaluator.shouldPostPrimaryMoodReminder(prefs, existing)
+                        }
+                    }
                 }
 
                 if (shouldPost) {

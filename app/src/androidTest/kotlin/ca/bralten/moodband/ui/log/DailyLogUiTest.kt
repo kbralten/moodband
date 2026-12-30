@@ -24,6 +24,7 @@ import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MedicationRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.ui.theme.MoodbandTheme
@@ -65,6 +66,7 @@ class DailyLogUiTest {
         hcRepo = HealthConnectSleepRepository(context)
 
         runBlocking {
+            prefsRepo.setDefaultMoodLoggingMode(MoodLoggingMode.FULL_DAY)
             prefsRepo.setSleepTrackingMode(SleepTrackingMode.MANUAL)
             prefsRepo.setEnabledIndicators(emptySet())
             medRepo.saveMedication(
@@ -456,5 +458,67 @@ class DailyLogUiTest {
             ),
             saved.indicatorScores,
         )
+    }
+
+    @Test
+    fun switchingToThreePeriodDefersScheduledMedsUntilEveningAndPersists() {
+        runBlocking {
+            medRepo.saveMedication(
+                MedicationMaster(
+                    name = "Lithium",
+                    unit = "mg",
+                    isScheduled = true,
+                    scheduledDefaultDose = 600.0,
+                    scheduledDefaultNote = "PM",
+                    isPrn = false,
+                    prnSingleDose = null,
+                ),
+            )
+        }
+
+        val vm = createViewModel()
+        composeRule.setContent {
+            MoodbandTheme {
+                DailyLogScreen(
+                    viewModel = vm,
+                    healthConnectPermissions = emptySet(),
+                    onNavigateToMedications = {},
+                )
+            }
+        }
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("switch_to_three_period_btn").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("daily_log_list")
+            .performScrollToNode(hasTestTag("switch_to_three_period_btn"))
+        composeRule.onNodeWithTag("switch_to_three_period_btn").performClick()
+
+        // Enter Morning score -> scheduled meds remain deferred
+        composeRule.onNodeWithTag("period_slot_MORNING").performClick()
+        composeRule.onNodeWithText("Mildly elevated mood").performClick()
+        composeRule.onNodeWithText("Apply 60").performClick()
+        assertEquals(0, vm.uiState.value.medicationLogs.size)
+
+        // Enter Evening score -> scheduled meds auto-populate as taken
+        composeRule.onNodeWithTag("period_slot_EVENING").performClick()
+        composeRule.onNodeWithText("Mildly elevated mood").performClick()
+        composeRule.onNodeWithTag("offset_-2").performClick()
+        composeRule.onNodeWithText("Apply 58").performClick()
+        assertEquals(1, vm.uiState.value.medicationLogs.size)
+
+        composeRule.onNodeWithTag("save_entry_button").performClick()
+        composeRule.waitUntil(5_000) {
+            !vm.uiState.value.isSaving && vm.uiState.value.hasExistingEntry
+        }
+
+        val saved = runBlocking { logRepo.getLogForDate(java.time.LocalDate.of(2026, 11, 26))!! }
+        assertEquals(MoodLoggingMode.THREE_PERIOD, saved.moodMode)
+        assertNull(saved.baselineMood)
+        assertEquals(60, saved.morningMood)
+        assertNull(saved.afternoonMood)
+        assertEquals(58, saved.eveningMood)
+        assertEquals(1, saved.medicationLogs.size)
+        assertEquals("Lithium", saved.medicationLogs.first().medicationNameSnapshot)
     }
 }

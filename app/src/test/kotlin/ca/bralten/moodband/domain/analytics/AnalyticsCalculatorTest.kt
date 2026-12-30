@@ -3,6 +3,7 @@ package ca.bralten.moodband.domain.analytics
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
 import java.time.LocalDate
@@ -300,5 +301,58 @@ class AnalyticsCalculatorTest {
         assertNull(chartPoints[2].sleepRemMinutes)
         assertNull(chartPoints[2].sleepLightMinutes)
         assertNull(chartPoints[2].sleepDeepMinutes)
+    }
+
+    @Test
+    fun `summarize and toChartPoints unify full day and three period swings and daily means`() {
+        val d1 = LocalDate.of(2026, 12, 1)
+        val d2 = LocalDate.of(2026, 12, 2)
+        val entries = listOf(
+            DailyLog(
+                date = d1,
+                baselineMood = 50,
+                transientHigh = 65,
+                transientLow = 45,
+                dailyNote = "Full day with swings",
+                sleepMinutes = null,
+                sleepSource = SleepSource.NONE,
+                sleepNote = "",
+            ),
+            DailyLog(
+                date = d2,
+                baselineMood = null,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "Three period day",
+                sleepMinutes = null,
+                sleepSource = SleepSource.NONE,
+                sleepNote = "",
+                moodMode = MoodLoggingMode.THREE_PERIOD,
+                morningMood = 40,
+                afternoonMood = 50,
+                eveningMood = 60,
+            ),
+        )
+
+        val summary = AnalyticsCalculator.summarize(entries)
+        assertEquals(2, summary.loggedMoodDays)
+        assertEquals(50.0, summary.meanBaselineMood!!, 0.01)
+        assertEquals(65, summary.highestMoodScore)
+        assertEquals(40, summary.lowestMoodScore)
+        assertEquals(2, summary.daysWithTransients)
+        assertEquals(100.0, summary.transientFrequencyPercent!!, 0.01)
+        // d1 swing = 20, d2 swing = 60 - 40 = 20
+        assertEquals(20.0, summary.meanTransientAmplitude!!, 0.01)
+
+        val points = AnalyticsCalculator.toChartPoints(entries)
+        assertEquals(MoodLoggingMode.FULL_DAY, points[0].moodMode)
+        assertEquals(50.0, points[0].dailyMoodMean!!, 0.01)
+        assertEquals(MoodLoggingMode.THREE_PERIOD, points[1].moodMode)
+        assertEquals(50.0, points[1].dailyMoodMean!!, 0.01)
+        assertEquals(40, points[1].dailyMoodMin)
+        assertEquals(60, points[1].dailyMoodMax)
+        assertEquals(40, points[1].morningMood)
+        assertEquals(50, points[1].afternoonMood)
+        assertEquals(60, points[1].eveningMood)
     }
 }

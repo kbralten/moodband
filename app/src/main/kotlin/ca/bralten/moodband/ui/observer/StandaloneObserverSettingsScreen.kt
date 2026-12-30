@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Link
@@ -39,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -60,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -70,7 +74,9 @@ import androidx.lifecycle.viewModelScope
 import ca.bralten.moodband.R
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.domain.model.AppModality
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
+import ca.bralten.moodband.domain.model.ThreePeriodReminderMode
 import ca.bralten.moodband.domain.model.UserPreferences
 import ca.bralten.moodband.notifications.ReminderScheduler
 import ca.bralten.moodband.ui.common.formatLocalTime
@@ -110,6 +116,18 @@ class StandaloneObserverSettingsViewModel(
     fun setObserverLabel(label: String) {
         viewModelScope.launch {
             preferencesRepository.setStandaloneObserverLabel(label)
+        }
+    }
+
+    fun setDefaultMoodMode(mode: MoodLoggingMode) {
+        viewModelScope.launch {
+            preferencesRepository.setStandaloneDefaultMoodMode(mode)
+        }
+    }
+
+    fun setThreePeriodReminderMode(mode: ThreePeriodReminderMode) {
+        viewModelScope.launch {
+            preferencesRepository.setStandaloneThreePeriodReminderMode(mode)
         }
     }
 
@@ -235,6 +253,55 @@ fun StandaloneObserverSettingsScreen(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            Text(
+                                text = stringResource(R.string.settings_reminder_three_period_title),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_reminder_three_period_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Column(modifier = Modifier.selectableGroup()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .selectable(
+                                            selected = prefs.standaloneThreePeriodReminderMode == ThreePeriodReminderMode.EVENING_ONLY,
+                                            onClick = { viewModel.setThreePeriodReminderMode(ThreePeriodReminderMode.EVENING_ONLY) },
+                                            role = Role.RadioButton,
+                                        )
+                                        .padding(vertical = 6.dp),
+                                ) {
+                                    RadioButton(
+                                        selected = prefs.standaloneThreePeriodReminderMode == ThreePeriodReminderMode.EVENING_ONLY,
+                                        onClick = null,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.settings_reminder_evening_only))
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .selectable(
+                                            selected = prefs.standaloneThreePeriodReminderMode == ThreePeriodReminderMode.ALL_THREE_SLOTS,
+                                            onClick = { viewModel.setThreePeriodReminderMode(ThreePeriodReminderMode.ALL_THREE_SLOTS) },
+                                            role = Role.RadioButton,
+                                        )
+                                        .padding(vertical = 6.dp),
+                                ) {
+                                    RadioButton(
+                                        selected = prefs.standaloneThreePeriodReminderMode == ThreePeriodReminderMode.ALL_THREE_SLOTS,
+                                        onClick = null,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.settings_reminder_all_three))
+                                }
+                            }
                         }
                     }
                 }
@@ -312,6 +379,62 @@ fun StandaloneObserverSettingsScreen(
                                 )
                             }
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                        HorizontalDivider()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_mood_mode_title),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_mood_mode_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.selectableGroup(),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .selectable(
+                                            selected = prefs.standaloneDefaultMoodMode == MoodLoggingMode.FULL_DAY,
+                                            onClick = { viewModel.setDefaultMoodMode(MoodLoggingMode.FULL_DAY) },
+                                            role = Role.RadioButton,
+                                        )
+                                        .padding(vertical = 4.dp),
+                                ) {
+                                    RadioButton(
+                                        selected = prefs.standaloneDefaultMoodMode == MoodLoggingMode.FULL_DAY,
+                                        onClick = null,
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.settings_observer_default_mode_full))
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .selectable(
+                                            selected = prefs.standaloneDefaultMoodMode == MoodLoggingMode.THREE_PERIOD,
+                                            onClick = { viewModel.setDefaultMoodMode(MoodLoggingMode.THREE_PERIOD) },
+                                            role = Role.RadioButton,
+                                        )
+                                        .padding(vertical = 4.dp),
+                                ) {
+                                    RadioButton(
+                                        selected = prefs.standaloneDefaultMoodMode == MoodLoggingMode.THREE_PERIOD,
+                                        onClick = null,
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.settings_observer_default_mode_three))
+                                }
+                            }
                         }
                     }
                 }

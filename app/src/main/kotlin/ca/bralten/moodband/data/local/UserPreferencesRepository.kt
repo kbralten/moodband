@@ -12,8 +12,10 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import ca.bralten.moodband.domain.model.AppModality
 import ca.bralten.moodband.domain.model.ManualSleepReminderMode
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
+import ca.bralten.moodband.domain.model.ThreePeriodReminderMode
 import ca.bralten.moodband.domain.model.UserPreferences
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
@@ -52,6 +54,11 @@ class UserPreferencesRepository(private val context: Context) {
         val OBSERVER_REMINDER_ENABLED = booleanPreferencesKey("observer_reminder_enabled")
         val OBSERVER_REMINDER_TIME_MINUTES = intPreferencesKey("observer_reminder_time_minutes")
         val LAST_EXPORTED_AT_EPOCH_MILLIS = longPreferencesKey("last_exported_at_epoch_millis")
+        val DEFAULT_MOOD_LOGGING_MODE = stringPreferencesKey("default_mood_logging_mode")
+        val THREE_PERIOD_REMINDER_MODE = stringPreferencesKey("three_period_reminder_mode")
+        val PASS_THE_PHONE_DEFAULT_MOOD_MODE = stringPreferencesKey("pass_the_phone_default_mood_mode")
+        val STANDALONE_DEFAULT_MOOD_MODE = stringPreferencesKey("standalone_default_mood_mode")
+        val STANDALONE_THREE_PERIOD_REMINDER_MODE = stringPreferencesKey("standalone_three_period_reminder_mode")
     }
 
     val preferences: Flow<UserPreferences> = context.moodbandDataStore.data.map { prefs ->
@@ -82,6 +89,16 @@ class UserPreferencesRepository(private val context: Context) {
             .mapNotNull { OrthogonalIndicator.fromKey(it) }
             .toSet()
 
+        val defaultMoodMode = MoodLoggingMode.fromKey(prefs[Keys.DEFAULT_MOOD_LOGGING_MODE])
+        val threePeriodReminderMode = prefs[Keys.THREE_PERIOD_REMINDER_MODE]
+            ?.let { runCatching { ThreePeriodReminderMode.valueOf(it) }.getOrNull() }
+            ?: ThreePeriodReminderMode.EVENING_ONLY
+        val passThePhoneDefaultMoodMode = MoodLoggingMode.fromKey(prefs[Keys.PASS_THE_PHONE_DEFAULT_MOOD_MODE])
+        val standaloneDefaultMoodMode = MoodLoggingMode.fromKey(prefs[Keys.STANDALONE_DEFAULT_MOOD_MODE])
+        val standaloneThreePeriodReminderMode = prefs[Keys.STANDALONE_THREE_PERIOD_REMINDER_MODE]
+            ?.let { runCatching { ThreePeriodReminderMode.valueOf(it) }.getOrNull() }
+            ?: ThreePeriodReminderMode.EVENING_ONLY
+
         UserPreferences(
             overnightCutoffMinutes = (prefs[Keys.OVERNIGHT_CUTOFF_MINUTES] ?: 6 * 60).coerceIn(0, 23 * 60 + 59),
             sleepTrackingMode = sleepMode,
@@ -109,6 +126,11 @@ class UserPreferencesRepository(private val context: Context) {
             observerReminderEnabled = prefs[Keys.OBSERVER_REMINDER_ENABLED] ?: false,
             observerReminderTimeMinutes = (prefs[Keys.OBSERVER_REMINDER_TIME_MINUTES] ?: 20 * 60).coerceIn(0, 23 * 60 + 59),
             lastExportedAtEpochMillis = prefs[Keys.LAST_EXPORTED_AT_EPOCH_MILLIS] ?: 0L,
+            defaultMoodLoggingMode = defaultMoodMode,
+            threePeriodReminderMode = threePeriodReminderMode,
+            passThePhoneDefaultMoodMode = passThePhoneDefaultMoodMode,
+            standaloneDefaultMoodMode = standaloneDefaultMoodMode,
+            standaloneThreePeriodReminderMode = standaloneThreePeriodReminderMode,
         )
     }
 
@@ -310,5 +332,25 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setLastExportedAtEpochMillis(epochMillis: Long) {
         context.moodbandDataStore.edit { it[Keys.LAST_EXPORTED_AT_EPOCH_MILLIS] = epochMillis }
+    }
+
+    suspend fun setDefaultMoodLoggingMode(mode: MoodLoggingMode) {
+        context.moodbandDataStore.edit { it[Keys.DEFAULT_MOOD_LOGGING_MODE] = mode.name }
+    }
+
+    suspend fun setThreePeriodReminderMode(mode: ThreePeriodReminderMode) {
+        context.moodbandDataStore.edit { it[Keys.THREE_PERIOD_REMINDER_MODE] = mode.name }
+    }
+
+    suspend fun setPassThePhoneDefaultMoodMode(mode: MoodLoggingMode) {
+        context.moodbandDataStore.edit { it[Keys.PASS_THE_PHONE_DEFAULT_MOOD_MODE] = mode.name }
+    }
+
+    suspend fun setStandaloneDefaultMoodMode(mode: MoodLoggingMode) {
+        context.moodbandDataStore.edit { it[Keys.STANDALONE_DEFAULT_MOOD_MODE] = mode.name }
+    }
+
+    suspend fun setStandaloneThreePeriodReminderMode(mode: ThreePeriodReminderMode) {
+        context.moodbandDataStore.edit { it[Keys.STANDALONE_THREE_PERIOD_REMINDER_MODE] = mode.name }
     }
 }

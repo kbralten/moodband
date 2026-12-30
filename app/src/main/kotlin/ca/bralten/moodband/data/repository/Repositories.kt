@@ -15,6 +15,7 @@ import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverBatchImportCommitResult
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
@@ -120,12 +121,33 @@ class MoodLogRepository(
             ?: log.createdAtEpochMillis.takeIf { it > 0L }
             ?: nowMillis
 
-        val clampedBaseline = log.baselineMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
-        val (validHigh, validLow) = FieveDunnerScale.reconcileTransients(
-            baseline = clampedBaseline,
-            transientHigh = log.transientHigh,
-            transientLow = log.transientLow,
-        )
+        val effectiveMode = log.moodMode
+        val clampedBaseline: Int?
+        val validHigh: Int?
+        val validLow: Int?
+        val clampedMorning: Int?
+        val clampedAfternoon: Int?
+        val clampedEvening: Int?
+        if (effectiveMode == MoodLoggingMode.THREE_PERIOD) {
+            clampedBaseline = null
+            validHigh = null
+            validLow = null
+            clampedMorning = log.morningMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+            clampedAfternoon = log.afternoonMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+            clampedEvening = log.eveningMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+        } else {
+            clampedBaseline = log.baselineMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+            val reconciled = FieveDunnerScale.reconcileTransients(
+                baseline = clampedBaseline,
+                transientHigh = log.transientHigh,
+                transientLow = log.transientLow,
+            )
+            validHigh = reconciled.first
+            validLow = reconciled.second
+            clampedMorning = null
+            clampedAfternoon = null
+            clampedEvening = null
+        }
 
         val dateKey = log.date.toString()
         val effectiveSleepMinutes = log.sleepMinutes?.coerceAtLeast(0)
@@ -145,6 +167,10 @@ class MoodLogRepository(
             sleepDeepMinutes = if (keepStages) log.sleepDeepMinutes?.coerceAtLeast(0) else null,
             createdAtEpochMillis = createdAt,
             updatedAtEpochMillis = nowMillis,
+            moodMode = effectiveMode.name,
+            morningMood = clampedMorning,
+            afternoonMood = clampedAfternoon,
+            eveningMood = clampedEvening,
         )
 
         // Ensure unique snapshot row per (entryDate, masterMedicationId, doseType, name, unit)
@@ -234,6 +260,10 @@ class MoodLogRepository(
             indicatorScores = orderedIndicatorMap,
             createdAtEpochMillis = entry.createdAtEpochMillis,
             updatedAtEpochMillis = entry.updatedAtEpochMillis,
+            moodMode = MoodLoggingMode.fromKey(entry.moodMode),
+            morningMood = entry.morningMood,
+            afternoonMood = entry.afternoonMood,
+            eveningMood = entry.eveningMood,
         )
     }
 
@@ -241,16 +271,28 @@ class MoodLogRepository(
         /**
          * Builds the initial medication logs for a day draft.
          * Saved days preserve exact historical snapshots; unlogged days pre-populate active
-         * Scheduled medications as Taken at their current defaults without writing to disk.
+         * Scheduled medications as Taken at their current defaults without writing to disk,
+         * EXCEPT in THREE_PERIOD mode where scheduled meds are deferred until evening check-in.
          */
         fun buildInitialDraftMedLogs(
             date: LocalDate,
             existingLog: DailyLog?,
             activeMasters: List<MedicationMaster>,
+            moodMode: MoodLoggingMode = MoodLoggingMode.FULL_DAY,
         ): List<DailyMedicationLog> {
             if (existingLog != null) {
                 return existingLog.medicationLogs
             }
+            if (moodMode == MoodLoggingMode.THREE_PERIOD) {
+                return emptyList()
+            }
+            return buildDefaultScheduledMedLogs(date, activeMasters)
+        }
+
+        fun buildDefaultScheduledMedLogs(
+            date: LocalDate,
+            activeMasters: List<MedicationMaster>,
+        ): List<DailyMedicationLog> {
             return activeMasters
                 .filter { it.isScheduled }
                 .map { master ->
@@ -511,15 +553,36 @@ class ObserverLogRepository(
             }
             if (!shouldWrite) continue
 
-            val clampedBaseline = incoming.baselineMood?.coerceIn(
-                FieveDunnerScale.MIN_SCORE,
-                FieveDunnerScale.MAX_SCORE,
-            )
-            val (validHigh, validLow) = FieveDunnerScale.reconcileTransients(
-                baseline = clampedBaseline,
-                transientHigh = incoming.transientHigh,
-                transientLow = incoming.transientLow,
-            )
+            val effectiveMode = incoming.moodMode
+            val clampedBaseline: Int?
+            val validHigh: Int?
+            val validLow: Int?
+            val clampedMorning: Int?
+            val clampedAfternoon: Int?
+            val clampedEvening: Int?
+            if (effectiveMode == MoodLoggingMode.THREE_PERIOD) {
+                clampedBaseline = null
+                validHigh = null
+                validLow = null
+                clampedMorning = incoming.morningMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+                clampedAfternoon = incoming.afternoonMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+                clampedEvening = incoming.eveningMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+            } else {
+                clampedBaseline = incoming.baselineMood?.coerceIn(
+                    FieveDunnerScale.MIN_SCORE,
+                    FieveDunnerScale.MAX_SCORE,
+                )
+                val reconciled = FieveDunnerScale.reconcileTransients(
+                    baseline = clampedBaseline,
+                    transientHigh = incoming.transientHigh,
+                    transientLow = incoming.transientLow,
+                )
+                validHigh = reconciled.first
+                validLow = reconciled.second
+                clampedMorning = null
+                clampedAfternoon = null
+                clampedEvening = null
+            }
             val createdAt = if (existing != null) {
                 minOf(existing.createdAtEpochMillis, incomingCreatedAt)
             } else {
@@ -537,6 +600,10 @@ class ObserverLogRepository(
                 observerLabelSnapshot = cleanLabel.ifBlank { incoming.observerLabel.trim() },
                 createdAtEpochMillis = createdAt,
                 updatedAtEpochMillis = incomingUpdatedAt,
+                moodMode = effectiveMode.name,
+                morningMood = clampedMorning,
+                afternoonMood = clampedAfternoon,
+                eveningMood = clampedEvening,
             )
 
             val indicatorEntities = buildIndicatorEntities(
@@ -585,12 +652,33 @@ class ObserverLogRepository(
             ?: log.createdAtEpochMillis.takeIf { it > 0L }
             ?: nowMillis
 
-        val clampedBaseline = log.baselineMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
-        val (validHigh, validLow) = FieveDunnerScale.reconcileTransients(
-            baseline = clampedBaseline,
-            transientHigh = log.transientHigh,
-            transientLow = log.transientLow,
-        )
+        val effectiveMode = log.moodMode
+        val clampedBaseline: Int?
+        val validHigh: Int?
+        val validLow: Int?
+        val clampedMorning: Int?
+        val clampedAfternoon: Int?
+        val clampedEvening: Int?
+        if (effectiveMode == MoodLoggingMode.THREE_PERIOD) {
+            clampedBaseline = null
+            validHigh = null
+            validLow = null
+            clampedMorning = log.morningMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+            clampedAfternoon = log.afternoonMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+            clampedEvening = log.eveningMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+        } else {
+            clampedBaseline = log.baselineMood?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+            val reconciled = FieveDunnerScale.reconcileTransients(
+                baseline = clampedBaseline,
+                transientHigh = log.transientHigh,
+                transientLow = log.transientLow,
+            )
+            validHigh = reconciled.first
+            validLow = reconciled.second
+            clampedMorning = null
+            clampedAfternoon = null
+            clampedEvening = null
+        }
 
         val labelSnapshot = log.observerLabel.trim()
         val entryEntity = ObserverEntryEntity(
@@ -604,6 +692,10 @@ class ObserverLogRepository(
             observerLabelSnapshot = labelSnapshot,
             createdAtEpochMillis = createdAt,
             updatedAtEpochMillis = nowMillis,
+            moodMode = effectiveMode.name,
+            morningMood = clampedMorning,
+            afternoonMood = clampedAfternoon,
+            eveningMood = clampedEvening,
         )
 
         val indicatorEntities = buildIndicatorEntities(
@@ -710,6 +802,10 @@ class ObserverLogRepository(
             unknownIndicatorScores = unknownRaw,
             createdAtEpochMillis = entry.createdAtEpochMillis,
             updatedAtEpochMillis = entry.updatedAtEpochMillis,
+            moodMode = MoodLoggingMode.fromKey(entry.moodMode),
+            morningMood = entry.morningMood,
+            afternoonMood = entry.afternoonMood,
+            eveningMood = entry.eveningMood,
         )
     }
 

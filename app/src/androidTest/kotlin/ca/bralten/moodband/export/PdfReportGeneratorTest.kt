@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PdfExportRange
@@ -175,5 +176,72 @@ class PdfReportGeneratorTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun generatesMonthlyAndAllTimePdfWithThreePeriodEntries() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val generator = PdfReportGenerator(context)
+        val d1 = LocalDate.of(2026, 12, 1)
+        val d2 = LocalDate.of(2026, 12, 2)
+        val entries = listOf(
+            DailyLog(
+                date = d1,
+                baselineMood = null,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "Diurnal shift day",
+                sleepMinutes = 420,
+                sleepSource = SleepSource.MANUAL,
+                sleepNote = "",
+                moodMode = MoodLoggingMode.THREE_PERIOD,
+                morningMood = 38,
+                afternoonMood = 50,
+                eveningMood = 62,
+            ),
+            DailyLog(
+                date = d2,
+                baselineMood = 52,
+                transientHigh = 60,
+                transientLow = 46,
+                dailyNote = "Full day",
+                sleepMinutes = 430,
+                sleepSource = SleepSource.MANUAL,
+                sleepNote = "",
+            ),
+        )
+        val observerEntries = listOf(
+            ObserverLog(
+                date = d1,
+                subjectId = "s1",
+                observerId = "o1",
+                observerLabel = "Partner",
+                baselineMood = null,
+                transientHigh = null,
+                transientLow = null,
+                note = "Obs diurnal",
+                moodMode = MoodLoggingMode.THREE_PERIOD,
+                morningMood = 50,
+                afternoonMood = null,
+                eveningMood = 64,
+            ),
+        )
+
+        val monthly = generator.generateReport(
+            range = PdfExportRange.Monthly(java.time.YearMonth.of(2026, 12)),
+            entries = entries,
+            includeSleep = true,
+            observerEntries = observerEntries,
+            includeObserver = true,
+        )
+        val allTime = generator.generateReport(
+            range = PdfExportRange.AllTime,
+            entries = entries,
+            includeSleep = true,
+            observerEntries = observerEntries,
+            includeObserver = true,
+        )
+        assertTrue(monthly.file.exists() && monthly.pageCount >= 2)
+        assertTrue(allTime.file.exists() && allTime.pageCount >= 2)
     }
 }

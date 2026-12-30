@@ -3,6 +3,7 @@ package ca.bralten.moodband.export
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
@@ -22,7 +23,7 @@ class CsvReportGeneratorTest {
             activeIndicators = emptyList(),
         )
         assertEquals(
-            "date,baseline_mood,transient_high,transient_low,sleep_minutes,sleep_source,sleep_deep_minutes,sleep_rem_minutes,sleep_light_minutes,sleep_note,scheduled_doses_taken,scheduled_doses_total,prn_dose_events,medications,daily_note\r\n",
+            "date,mood_mode,mood_daily_mean,baseline_mood,transient_high,transient_low,mood_morning,mood_afternoon,mood_evening,sleep_minutes,sleep_source,sleep_deep_minutes,sleep_rem_minutes,sleep_light_minutes,sleep_note,scheduled_doses_taken,scheduled_doses_total,prn_dose_events,medications,daily_note\r\n",
             csv,
         )
     }
@@ -35,7 +36,7 @@ class CsvReportGeneratorTest {
             activeIndicators = emptyList(),
         )
         assertEquals(
-            "date,baseline_mood,transient_high,transient_low,scheduled_doses_taken,scheduled_doses_total,prn_dose_events,medications,daily_note\r\n",
+            "date,mood_mode,mood_daily_mean,baseline_mood,transient_high,transient_low,mood_morning,mood_afternoon,mood_evening,scheduled_doses_taken,scheduled_doses_total,prn_dose_events,medications,daily_note\r\n",
             csv,
         )
     }
@@ -146,9 +147,14 @@ class CsvReportGeneratorTest {
         val byCol = header.zip(values).toMap()
 
         assertEquals("2026-10-15", byCol["date"])
+        assertEquals("FULL_DAY", byCol["mood_mode"])
+        assertEquals("55", byCol["mood_daily_mean"])
         assertEquals("55", byCol["baseline_mood"])
         assertEquals("72", byCol["transient_high"])
         assertEquals("40", byCol["transient_low"])
+        assertEquals("", byCol["mood_morning"])
+        assertEquals("", byCol["mood_afternoon"])
+        assertEquals("", byCol["mood_evening"])
         assertEquals("435", byCol["sleep_minutes"])
         assertEquals("HEALTH_CONNECT", byCol["sleep_source"])
         assertEquals("85", byCol["sleep_deep_minutes"])
@@ -307,6 +313,67 @@ class CsvReportGeneratorTest {
         val excludedRows = parseCsvRows(csvExcluded)
         assertEquals(2, excludedRows.size)
         assertFalse(excludedRows[0].any { it.startsWith("observer_") })
+    }
+
+    @Test
+    fun threePeriodRowsPopulateMeanAndSlotsWhileLeavingBaselineBlank() {
+        val d = LocalDate.of(2026, 12, 20)
+        val primary = listOf(
+            DailyLog(
+                date = d,
+                baselineMood = null,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "Diurnal shift",
+                sleepMinutes = null,
+                sleepSource = SleepSource.NONE,
+                sleepNote = "",
+                moodMode = MoodLoggingMode.THREE_PERIOD,
+                morningMood = 40,
+                afternoonMood = 50,
+                eveningMood = 55,
+            ),
+        )
+        val observer = listOf(
+            ObserverLog(
+                date = d,
+                subjectId = "s1",
+                observerId = "o1",
+                observerLabel = "Partner",
+                baselineMood = null,
+                transientHigh = null,
+                transientLow = null,
+                moodMode = MoodLoggingMode.THREE_PERIOD,
+                morningMood = 45,
+                afternoonMood = null,
+                eveningMood = 60,
+            ),
+        )
+
+        val rows = parseCsvRows(
+            CsvReportGenerator.buildCsvContent(
+                entries = primary,
+                includeSleep = false,
+                observerEntries = observer,
+                includeObserver = true,
+            ),
+        )
+        val byCol = rows[0].zip(rows[1]).toMap()
+        assertEquals("THREE_PERIOD", byCol["mood_mode"])
+        assertEquals("48.33", byCol["mood_daily_mean"])
+        assertEquals("", byCol["baseline_mood"])
+        assertEquals("", byCol["transient_high"])
+        assertEquals("", byCol["transient_low"])
+        assertEquals("40", byCol["mood_morning"])
+        assertEquals("50", byCol["mood_afternoon"])
+        assertEquals("55", byCol["mood_evening"])
+
+        assertEquals("THREE_PERIOD", byCol["observer_mood_mode"])
+        assertEquals("52.5", byCol["observer_mood_daily_mean"])
+        assertEquals("", byCol["observer_baseline_mood"])
+        assertEquals("45", byCol["observer_mood_morning"])
+        assertEquals("", byCol["observer_mood_afternoon"])
+        assertEquals("60", byCol["observer_mood_evening"])
     }
 
     private fun parseCsvRows(csv: String): List<List<String>> {

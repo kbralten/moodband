@@ -3,6 +3,7 @@ package ca.bralten.moodband.domain.analytics
 import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.IndicatorRowMode
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
@@ -214,5 +215,70 @@ class AnalyticsCalculatorObserverTest {
         assertEquals(OrthogonalIndicator.PRESSURED_SPEECH, OrthogonalIndicator.fromKey(" PRESSURED_SPEECH "))
         assertNull(OrthogonalIndicator.fromKey("future_indicator_v99"))
         assertTrue(OrthogonalIndicator.defaultObserverPreset.contains(OrthogonalIndicator.IRRITABILITY))
+    }
+
+    @Test
+    fun summarizeObserverDivergenceMatchesPeriodsWhenBothThreePeriodAndFallsBackWhenMixed() {
+        val d1 = LocalDate.of(2026, 12, 10) // Both THREE_PERIOD, PM unobserved
+        val d2 = LocalDate.of(2026, 12, 11) // Self THREE_PERIOD, Obs FULL_DAY -> fallback to means
+
+        val primary = listOf(
+            DailyLog(
+                date = d1,
+                baselineMood = null,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "",
+                sleepMinutes = null,
+                sleepSource = SleepSource.NONE,
+                sleepNote = "",
+                moodMode = MoodLoggingMode.THREE_PERIOD,
+                morningMood = 40,
+                afternoonMood = 50,
+                eveningMood = 60,
+            ),
+            DailyLog(
+                date = d2,
+                baselineMood = null,
+                transientHigh = null,
+                transientLow = null,
+                dailyNote = "",
+                sleepMinutes = null,
+                sleepSource = SleepSource.NONE,
+                sleepNote = "",
+                moodMode = MoodLoggingMode.THREE_PERIOD,
+                morningMood = 50,
+                afternoonMood = null,
+                eveningMood = 70, // mean = 60
+            ),
+        )
+        val observer = listOf(
+            ObserverLog(
+                date = d1,
+                subjectId = "s1",
+                observerId = "o1",
+                baselineMood = null,
+                transientHigh = null,
+                transientLow = null,
+                moodMode = MoodLoggingMode.THREE_PERIOD,
+                morningMood = 55, // diff = -15
+                afternoonMood = null, // Not Observed
+                eveningMood = 70, // diff = -10  => matched avg = -12.5 (>=10 gap)
+            ),
+            ObserverLog(
+                date = d2,
+                subjectId = "s1",
+                observerId = "o1",
+                baselineMood = 64, // mean fallback diff = 60 - 64 = -4 (<10 gap)
+                transientHigh = null,
+                transientLow = null,
+            ),
+        )
+
+        val summary = AnalyticsCalculator.summarizeObserverDivergence(primary, observer)
+        assertEquals(2, summary.observerDays)
+        assertEquals(2, summary.pairedMoodDays)
+        assertEquals(1, summary.notableMoodGapDays)
+        assertEquals((-12.5 + -4.0) / 2.0, summary.meanSignedDiffSelfMinusObserver!!, 0.001)
     }
 }

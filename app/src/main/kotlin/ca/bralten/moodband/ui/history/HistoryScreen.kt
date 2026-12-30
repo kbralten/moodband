@@ -54,9 +54,11 @@ import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.IndicatorPolarity
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
+import ca.bralten.moodband.domain.mood.MoodPeriodFormatting
 import ca.bralten.moodband.ui.common.formatSleepStagesInline
 import ca.bralten.moodband.ui.log.formatDose
 import ca.bralten.moodband.ui.theme.LocalChartPalette
@@ -69,6 +71,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -266,14 +269,34 @@ fun HistoryScreen(
                                         val obs = item?.observerLog
                                         val a11yDescription = buildString {
                                             append(cellDate.format(accessibilityDateFormatter))
-                                            if (entry?.baselineMood != null) {
+                                            if (entry != null && entry.moodMode == MoodLoggingMode.THREE_PERIOD && entry.hasMoodData) {
+                                                append(", ")
+                                                append(
+                                                    MoodPeriodFormatting.formatThreePeriodSummary(
+                                                        entry.morningMood,
+                                                        entry.afternoonMood,
+                                                        entry.eveningMood,
+                                                    ),
+                                                )
+                                            } else if (entry?.baselineMood != null) {
                                                 append(", baseline mood ${entry.baselineMood}")
                                             } else if (entry != null) {
                                                 append(", entry logged")
                                             }
                                             if (obs != null) {
                                                 append(", ${obs.resolvedLabel}")
-                                                obs.baselineMood?.let { append(" mood $it") }
+                                                if (obs.moodMode == MoodLoggingMode.THREE_PERIOD && obs.hasMoodData) {
+                                                    append(" ")
+                                                    append(
+                                                        MoodPeriodFormatting.formatThreePeriodSummary(
+                                                            obs.morningMood,
+                                                            obs.afternoonMood,
+                                                            obs.eveningMood,
+                                                        ),
+                                                    )
+                                                } else {
+                                                    obs.baselineMood?.let { append(" mood $it") }
+                                                }
                                             }
                                             if (entry == null && obs == null) {
                                                 append(", no entry")
@@ -348,7 +371,9 @@ private fun CalendarDayCell(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalChartPalette.current
-    val moodColor = entry?.baselineMood?.let { moodScoreColor(it) }
+    val entryRoundedMean = entry?.roundedDailyMoodMean
+    val obsRoundedMean = observerEntry?.roundedDailyMoodMean
+    val moodColor = entryRoundedMean?.let { moodScoreColor(it) }
     val border = if (isToday) {
         BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
     } else {
@@ -391,7 +416,7 @@ private fun CalendarDayCell(
                     fontWeight = if (isToday || entry != null || observerEntry != null) FontWeight.Bold else FontWeight.Normal,
                 )
                 when {
-                    entry?.baselineMood != null -> {
+                    entryRoundedMean != null -> {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -401,10 +426,18 @@ private fun CalendarDayCell(
                                 .background(moodColor ?: MaterialTheme.colorScheme.primary),
                         ) {
                             Text(
-                                text = entry.baselineMood.toString(),
+                                text = entryRoundedMean.toString(),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        if (entry.moodMode == MoodLoggingMode.THREE_PERIOD) {
+                            ThreePeriodMicroDots(
+                                morningSet = entry.morningMood != null,
+                                afternoonSet = entry.afternoonMood != null,
+                                eveningSet = entry.eveningMood != null,
+                                activeColor = moodColor ?: MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
@@ -417,7 +450,7 @@ private fun CalendarDayCell(
                                 .background(MaterialTheme.colorScheme.primary),
                         )
                     }
-                    observerEntry?.baselineMood != null -> {
+                    obsRoundedMean != null -> {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -426,10 +459,18 @@ private fun CalendarDayCell(
                                 .border(width = 1.4.dp, color = palette.observerAccent, shape = CircleShape),
                         ) {
                             Text(
-                                text = observerEntry.baselineMood.toString(),
+                                text = obsRoundedMean.toString(),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.observerAccent,
                                 fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        if (observerEntry.moodMode == MoodLoggingMode.THREE_PERIOD) {
+                            ThreePeriodMicroDots(
+                                morningSet = observerEntry.morningMood != null,
+                                afternoonSet = observerEntry.afternoonMood != null,
+                                eveningSet = observerEntry.eveningMood != null,
+                                activeColor = palette.observerAccent,
                             )
                         }
                     }
@@ -443,6 +484,29 @@ private fun CalendarDayCell(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ThreePeriodMicroDots(
+    morningSet: Boolean,
+    afternoonSet: Boolean,
+    eveningSet: Boolean,
+    activeColor: Color,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.padding(top = 1.5.dp),
+    ) {
+        val flags = listOf(morningSet, afternoonSet, eveningSet)
+        for (filled in flags) {
+            Box(
+                modifier = Modifier
+                    .size(3.5.dp)
+                    .clip(CircleShape)
+                    .background(if (filled) activeColor else activeColor.copy(alpha = 0.25f)),
+            )
         }
     }
 }
@@ -467,7 +531,8 @@ private fun HistoryEntryCard(
             modifier = Modifier.padding(14.dp),
         ) {
             if (entry != null) {
-                val scoreColor = entry.baselineMood?.let { moodScoreColor(it) }
+                val entryBadgeScore = entry.roundedDailyMoodMean
+                val scoreColor = entryBadgeScore?.let { moodScoreColor(it) }
                     ?: MaterialTheme.colorScheme.surfaceVariant
                 Box(
                     contentAlignment = Alignment.Center,
@@ -477,14 +542,15 @@ private fun HistoryEntryCard(
                         .background(scoreColor),
                 ) {
                     Text(
-                        text = entry.baselineMood?.toString() ?: "—",
+                        text = entryBadgeScore?.toString() ?: "—",
                         style = MaterialTheme.typography.titleMedium,
-                        color = if (entry.baselineMood != null) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (entryBadgeScore != null) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold,
                     )
                 }
             } else {
                 // Observer-only day: hollow outlined badge
+                val obsBadgeScore = observer?.roundedDailyMoodMean
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -492,7 +558,7 @@ private fun HistoryEntryCard(
                         .border(width = 1.8.dp, color = palette.observerAccent, shape = RoundedCornerShape(12.dp)),
                 ) {
                     Text(
-                        text = observer?.baselineMood?.toString() ?: "—",
+                        text = obsBadgeScore?.toString() ?: "—",
                         style = MaterialTheme.typography.titleMedium,
                         color = palette.observerAccent,
                         fontWeight = FontWeight.Bold,
@@ -531,7 +597,15 @@ private fun HistoryEntryCard(
                 }
                 if (entry != null) {
                     val summaryLine = buildString {
-                        if (entry.transientHigh != null || entry.transientLow != null) {
+                        if (entry.moodMode == MoodLoggingMode.THREE_PERIOD) {
+                            append(
+                                MoodPeriodFormatting.formatThreePeriodSummary(
+                                    entry.morningMood,
+                                    entry.afternoonMood,
+                                    entry.eveningMood,
+                                ),
+                            )
+                        } else if (entry.transientHigh != null || entry.transientLow != null) {
                             append("Swings: ")
                             append(entry.transientLow?.let { "↓$it" } ?: "")
                             if (entry.transientLow != null && entry.transientHigh != null) append(" ")
@@ -625,10 +699,20 @@ private fun HistoryEntryCard(
                     val obsSummary = buildString {
                         append(observer.resolvedLabel)
                         append(": ")
-                        append(observer.baselineMood?.toString() ?: "—")
-                        if (entry?.baselineMood != null && observer.baselineMood != null) {
-                            val gap = abs(entry.baselineMood - observer.baselineMood)
-                            if (gap >= 10) append("  •  Δ $gap")
+                        if (observer.moodMode == MoodLoggingMode.THREE_PERIOD) {
+                            append(
+                                MoodPeriodFormatting.formatThreePeriodSummary(
+                                    observer.morningMood,
+                                    observer.afternoonMood,
+                                    observer.eveningMood,
+                                ),
+                            )
+                        } else {
+                            append(observer.baselineMood?.toString() ?: "—")
+                        }
+                        val diff = entry?.let { MoodPeriodFormatting.computeSelfMinusObserverDiff(it, observer) }
+                        if (diff != null && abs(diff) >= 10.0) {
+                            append("  •  Δ ${abs(diff).roundToInt()}")
                         }
                         val obsInd = OrthogonalIndicator.formatDaySummary(observer.indicatorScores)
                         if (obsInd.isNotBlank()) append("  •  $obsInd")

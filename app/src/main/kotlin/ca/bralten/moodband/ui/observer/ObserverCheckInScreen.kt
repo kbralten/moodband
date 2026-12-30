@@ -66,9 +66,12 @@ import androidx.lifecycle.viewModelScope
 import ca.bralten.moodband.R
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.ObserverLogRepository
+import ca.bralten.moodband.domain.model.DayPeriod
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.mood.FieveDunnerScale
+import ca.bralten.moodband.domain.mood.MoodPeriodFormatting
 import ca.bralten.moodband.ui.log.MoodPickerMode
 import ca.bralten.moodband.ui.log.MoodScorePickerSheet
 import ca.bralten.moodband.ui.log.OrthogonalIndicatorsCard
@@ -76,6 +79,7 @@ import ca.bralten.moodband.ui.theme.LocalChartPalette
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -89,9 +93,13 @@ data class ObserverCheckInUiState(
     val observerLabel: String = "Observer",
     val configuredIndicators: Set<OrthogonalIndicator> = emptySet(),
     val hasExistingEntry: Boolean = false,
+    val moodMode: MoodLoggingMode = MoodLoggingMode.FULL_DAY,
     val baselineMood: Int? = null,
     val transientHigh: Int? = null,
     val transientLow: Int? = null,
+    val morningMood: Int? = null,
+    val afternoonMood: Int? = null,
+    val eveningMood: Int? = null,
     val note: String = "",
     val indicatorScores: Map<OrthogonalIndicator, Int> = emptyMap(),
     val unknownIndicatorScores: Map<String, Int> = emptyMap(),
@@ -107,6 +115,9 @@ data class ObserverCheckInUiState(
         get() = isLoaded && !isSaving && (
             hasExistingEntry ||
                 baselineMood != null ||
+                morningMood != null ||
+                afternoonMood != null ||
+                eveningMood != null ||
                 note.isNotBlank() ||
                 indicatorScores.values.any { it > 0 } ||
                 unknownIndicatorScores.isNotEmpty()
@@ -136,6 +147,7 @@ class ObserverCheckInViewModel(
             } else {
                 null
             }
+            val effectiveMode = existing?.moodMode ?: prefs.passThePhoneDefaultMoodMode
             _uiState.update {
                 it.copy(
                     subjectId = subjectId,
@@ -143,9 +155,13 @@ class ObserverCheckInViewModel(
                     observerLabel = prefs.passThePhoneObserverLabel,
                     configuredIndicators = prefs.passThePhoneIndicators,
                     hasExistingEntry = existing != null,
+                    moodMode = effectiveMode,
                     baselineMood = existing?.baselineMood,
                     transientHigh = existing?.transientHigh,
                     transientLow = existing?.transientLow,
+                    morningMood = existing?.morningMood,
+                    afternoonMood = existing?.afternoonMood,
+                    eveningMood = existing?.eveningMood,
                     note = existing?.note.orEmpty(),
                     indicatorScores = existing?.indicatorScores.orEmpty(),
                     unknownIndicatorScores = existing?.unknownIndicatorScores.orEmpty(),
@@ -188,6 +204,52 @@ class ObserverCheckInViewModel(
         }
     }
 
+    fun setPeriodMood(period: DayPeriod, score: Int?) {
+        _uiState.update { state ->
+            val clamped = score?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+            when (period) {
+                DayPeriod.MORNING -> state.copy(morningMood = clamped, isDirty = true)
+                DayPeriod.AFTERNOON -> state.copy(afternoonMood = clamped, isDirty = true)
+                DayPeriod.EVENING -> state.copy(eveningMood = clamped, isDirty = true)
+                DayPeriod.FULL_DAY -> state
+            }
+        }
+    }
+
+    fun switchToThreePeriodMode() {
+        _uiState.update { state ->
+            state.copy(
+                moodMode = MoodLoggingMode.THREE_PERIOD,
+                baselineMood = null,
+                transientHigh = null,
+                transientLow = null,
+                morningMood = null,
+                afternoonMood = null,
+                eveningMood = null,
+                isDirty = true,
+            )
+        }
+    }
+
+    fun switchToFullDayMode() {
+        _uiState.update { state ->
+            val prefill = listOfNotNull(state.morningMood, state.afternoonMood, state.eveningMood)
+                .takeIf { it.isNotEmpty() }
+                ?.average()
+                ?.roundToInt()
+            state.copy(
+                moodMode = MoodLoggingMode.FULL_DAY,
+                baselineMood = prefill,
+                transientHigh = null,
+                transientLow = null,
+                morningMood = null,
+                afternoonMood = null,
+                eveningMood = null,
+                isDirty = true,
+            )
+        }
+    }
+
     fun setNote(note: String) {
         _uiState.update { it.copy(note = note, isDirty = true) }
     }
@@ -225,6 +287,10 @@ class ObserverCheckInViewModel(
                     note = state.note,
                     indicatorScores = state.indicatorScores,
                     unknownIndicatorScores = state.unknownIndicatorScores,
+                    moodMode = state.moodMode,
+                    morningMood = state.morningMood,
+                    afternoonMood = state.afternoonMood,
+                    eveningMood = state.eveningMood,
                 ),
                 isLocalPassThePhone = true,
             )
@@ -255,7 +321,7 @@ class ObserverCheckInViewModel(
     }
 }
 
-private enum class ObserverPickerKind { BASELINE, HIGH, LOW }
+private enum class ObserverPickerKind { BASELINE, HIGH, LOW, MORNING, AFTERNOON, EVENING }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -272,6 +338,8 @@ fun ObserverCheckInScreen(
 
     var activePickerKind by rememberSaveable { mutableStateOf<String?>(null) }
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+    var showSwitchToThreeDialog by rememberSaveable { mutableStateOf(false) }
+    var showSwitchToFullDialog by rememberSaveable { mutableStateOf(false) }
     var transientsExpanded by rememberSaveable(state.date.toString()) { mutableStateOf(false) }
 
     val effectiveTransientsExpanded = transientsExpanded ||
@@ -429,149 +497,282 @@ fun ObserverCheckInScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
 
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(
-                                1.5.dp,
-                                if (state.baselineMood != null) palette.observerAccent else MaterialTheme.colorScheme.outlineVariant,
-                            ),
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { activePickerKind = ObserverPickerKind.BASELINE.name }
-                                .testTag("observer_pick_baseline"),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(14.dp),
+                        if (state.moodMode == MoodLoggingMode.FULL_DAY) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(
+                                    1.5.dp,
+                                    if (state.baselineMood != null) palette.observerAccent else MaterialTheme.colorScheme.outlineVariant,
+                                ),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { activePickerKind = ObserverPickerKind.BASELINE.name }
+                                    .testTag("observer_pick_baseline"),
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(52.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (state.baselineMood != null) {
-                                                palette.observerAccent.copy(alpha = 0.14f)
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                            },
-                                        ),
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(14.dp),
                                 ) {
-                                    Text(
-                                        text = state.baselineMood?.toString() ?: "—",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (state.baselineMood != null) {
-                                            palette.observerAccent
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.observer_baseline_label),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    val anchorText = state.baselineMood?.let { score ->
-                                        FieveDunnerScale.describeScore(score)
-                                    } ?: stringResource(R.string.log_tap_choose_anchor)
-                                    Text(
-                                        text = anchorText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                if (state.baselineMood != null) {
-                                    TextButton(onClick = { viewModel.setBaselineMood(null) }) {
-                                        Text(stringResource(R.string.action_clear))
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (state.baselineMood != null) {
+                                                    palette.observerAccent.copy(alpha = 0.14f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                                },
+                                            ),
+                                    ) {
+                                        Text(
+                                            text = state.baselineMood?.toString() ?: "—",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (state.baselineMood != null) {
+                                                palette.observerAccent
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.observer_baseline_label),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        val anchorText = state.baselineMood?.let { score ->
+                                            FieveDunnerScale.describeScore(score)
+                                        } ?: stringResource(R.string.log_tap_choose_anchor)
+                                        Text(
+                                            text = anchorText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (state.baselineMood != null) {
+                                        TextButton(onClick = { viewModel.setBaselineMood(null) }) {
+                                            Text(stringResource(R.string.action_clear))
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        // Collapsed/optional intraday transients
-                        if (state.baselineMood != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { transientsExpanded = !effectiveTransientsExpanded }
-                                    .padding(vertical = 2.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.observer_transients_toggle),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Icon(
-                                    imageVector = if (effectiveTransientsExpanded) {
-                                        Icons.Outlined.ExpandLess
-                                    } else {
-                                        Icons.Outlined.ExpandMore
-                                    },
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-
-                            AnimatedVisibility(visible = effectiveTransientsExpanded) {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                            // Collapsed/optional intraday transients
+                            if (state.baselineMood != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { transientsExpanded = !effectiveTransientsExpanded }
+                                        .padding(vertical = 2.dp),
                                 ) {
-                                    InputChip(
-                                        selected = state.transientHigh != null,
-                                        onClick = { activePickerKind = ObserverPickerKind.HIGH.name },
-                                        label = {
-                                            Text(
-                                                state.transientHigh?.let { "High: $it" }
-                                                    ?: stringResource(R.string.log_add_high),
-                                            )
-                                        },
-                                        trailingIcon = if (state.transientHigh != null) {
-                                            {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Close,
-                                                    contentDescription = stringResource(R.string.cd_clear_transient_high),
-                                                    modifier = Modifier
-                                                        .size(16.dp)
-                                                        .clickable { viewModel.setTransientHigh(null) },
-                                                )
-                                            }
-                                        } else {
-                                            null
-                                        },
+                                    Text(
+                                        text = stringResource(R.string.observer_transients_toggle),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f),
                                     )
-                                    InputChip(
-                                        selected = state.transientLow != null,
-                                        onClick = { activePickerKind = ObserverPickerKind.LOW.name },
-                                        label = {
-                                            Text(
-                                                state.transientLow?.let { "Low: $it" }
-                                                    ?: stringResource(R.string.log_add_low),
-                                            )
-                                        },
-                                        trailingIcon = if (state.transientLow != null) {
-                                            {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Close,
-                                                    contentDescription = stringResource(R.string.cd_clear_transient_low),
-                                                    modifier = Modifier
-                                                        .size(16.dp)
-                                                        .clickable { viewModel.setTransientLow(null) },
-                                                )
-                                            }
+                                    Icon(
+                                        imageVector = if (effectiveTransientsExpanded) {
+                                            Icons.Outlined.ExpandLess
                                         } else {
-                                            null
+                                            Icons.Outlined.ExpandMore
                                         },
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
                                     )
                                 }
+
+                                AnimatedVisibility(visible = effectiveTransientsExpanded) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        InputChip(
+                                            selected = state.transientHigh != null,
+                                            onClick = { activePickerKind = ObserverPickerKind.HIGH.name },
+                                            label = {
+                                                Text(
+                                                    state.transientHigh?.let { "High: $it" }
+                                                        ?: stringResource(R.string.log_add_high),
+                                                )
+                                            },
+                                            trailingIcon = if (state.transientHigh != null) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Close,
+                                                        contentDescription = stringResource(R.string.cd_clear_transient_high),
+                                                        modifier = Modifier
+                                                            .size(16.dp)
+                                                            .clickable { viewModel.setTransientHigh(null) },
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                        )
+                                        InputChip(
+                                            selected = state.transientLow != null,
+                                            onClick = { activePickerKind = ObserverPickerKind.LOW.name },
+                                            label = {
+                                                Text(
+                                                    state.transientLow?.let { "Low: $it" }
+                                                        ?: stringResource(R.string.log_add_low),
+                                                )
+                                            },
+                                            trailingIcon = if (state.transientLow != null) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Close,
+                                                        contentDescription = stringResource(R.string.cd_clear_transient_low),
+                                                        modifier = Modifier
+                                                            .size(16.dp)
+                                                            .clickable { viewModel.setTransientLow(null) },
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            TextButton(
+                                onClick = {
+                                    if (state.transientHigh != null || state.transientLow != null) {
+                                        showSwitchToThreeDialog = true
+                                    } else {
+                                        viewModel.switchToThreePeriodMode()
+                                    }
+                                },
+                                modifier = Modifier.testTag("observer_switch_to_three_period_btn"),
+                            ) {
+                                Text(stringResource(R.string.period_switch_to_three))
+                            }
+                        } else {
+                            val obsMean = MoodPeriodFormatting.computeDailyMean(
+                                mode = MoodLoggingMode.THREE_PERIOD,
+                                baseline = null,
+                                morning = state.morningMood,
+                                afternoon = state.afternoonMood,
+                                evening = state.eveningMood,
+                            )
+                            if (obsMean != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = palette.observerAccent.copy(alpha = 0.14f),
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.period_daily_mean,
+                                            MoodPeriodFormatting.formatMeanCompact(obsMean),
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.observerAccent,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            val slots = listOf(
+                                Triple(DayPeriod.MORNING, stringResource(R.string.period_morning_title), state.morningMood),
+                                Triple(DayPeriod.AFTERNOON, stringResource(R.string.period_afternoon_title), state.afternoonMood),
+                                Triple(DayPeriod.EVENING, stringResource(R.string.period_evening_title), state.eveningMood),
+                            )
+                            for ((period, label, score) in slots) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(
+                                        1.5.dp,
+                                        if (score != null) palette.observerAccent else MaterialTheme.colorScheme.outlineVariant,
+                                    ),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            activePickerKind = when (period) {
+                                                DayPeriod.MORNING -> ObserverPickerKind.MORNING.name
+                                                DayPeriod.AFTERNOON -> ObserverPickerKind.AFTERNOON.name
+                                                DayPeriod.EVENING -> ObserverPickerKind.EVENING.name
+                                                DayPeriod.FULL_DAY -> ObserverPickerKind.BASELINE.name
+                                            }
+                                        }
+                                        .testTag("observer_period_slot_${period.name}"),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(12.dp),
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (score != null) {
+                                                        palette.observerAccent.copy(alpha = 0.14f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                                    },
+                                                ),
+                                        ) {
+                                            Text(
+                                                text = score?.toString() ?: "—",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (score != null) {
+                                                    palette.observerAccent
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            Text(
+                                                text = score?.let { FieveDunnerScale.describeScore(it) }
+                                                    ?: stringResource(R.string.period_not_observed),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        if (score != null) {
+                                            TextButton(onClick = { viewModel.setPeriodMood(period, null) }) {
+                                                Text(stringResource(R.string.period_not_observed))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    val filled = listOfNotNull(
+                                        state.morningMood,
+                                        state.afternoonMood,
+                                        state.eveningMood,
+                                    ).size
+                                    if (filled >= 2) {
+                                        showSwitchToFullDialog = true
+                                    } else {
+                                        viewModel.switchToFullDayMode()
+                                    }
+                                },
+                                modifier = Modifier.testTag("observer_switch_to_full_day_btn"),
+                            ) {
+                                Text(stringResource(R.string.period_switch_to_full))
                             }
                         }
                     }
@@ -619,6 +820,9 @@ fun ObserverCheckInScreen(
 
     val activeMoodPicker = when (activePickerKind) {
         ObserverPickerKind.BASELINE.name -> MoodPickerMode.Baseline
+        ObserverPickerKind.MORNING.name -> MoodPickerMode.Period(DayPeriod.MORNING)
+        ObserverPickerKind.AFTERNOON.name -> MoodPickerMode.Period(DayPeriod.AFTERNOON)
+        ObserverPickerKind.EVENING.name -> MoodPickerMode.Period(DayPeriod.EVENING)
         ObserverPickerKind.HIGH.name -> state.baselineMood?.let { MoodPickerMode.TransientHigh(it) }
         ObserverPickerKind.LOW.name -> state.baselineMood?.let { MoodPickerMode.TransientLow(it) }
         else -> null
@@ -626,6 +830,12 @@ fun ObserverCheckInScreen(
     activeMoodPicker?.let { mode ->
         val initial = when (mode) {
             MoodPickerMode.Baseline -> state.baselineMood
+            is MoodPickerMode.Period -> when (mode.period) {
+                DayPeriod.MORNING -> state.morningMood
+                DayPeriod.AFTERNOON -> state.afternoonMood
+                DayPeriod.EVENING -> state.eveningMood
+                DayPeriod.FULL_DAY -> state.baselineMood
+            }
             is MoodPickerMode.TransientHigh -> state.transientHigh
             is MoodPickerMode.TransientLow -> state.transientLow
         }
@@ -636,10 +846,63 @@ fun ObserverCheckInScreen(
             onConfirm = { score ->
                 when (mode) {
                     MoodPickerMode.Baseline -> viewModel.setBaselineMood(score)
+                    is MoodPickerMode.Period -> viewModel.setPeriodMood(mode.period, score)
                     is MoodPickerMode.TransientHigh -> viewModel.setTransientHigh(score)
                     is MoodPickerMode.TransientLow -> viewModel.setTransientLow(score)
                 }
                 activePickerKind = null
+            },
+        )
+    }
+
+    if (showSwitchToThreeDialog) {
+        AlertDialog(
+            onDismissRequest = { showSwitchToThreeDialog = false },
+            title = { Text(stringResource(R.string.dialog_switch_to_three_title)) },
+            text = { Text(stringResource(R.string.dialog_switch_to_three_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSwitchToThreeDialog = false
+                        viewModel.switchToThreePeriodMode()
+                    },
+                ) {
+                    Text(stringResource(R.string.action_switch))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSwitchToThreeDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showSwitchToFullDialog) {
+        val roundedMean = listOfNotNull(state.morningMood, state.afternoonMood, state.eveningMood)
+            .takeIf { it.isNotEmpty() }
+            ?.average()
+            ?.roundToInt()
+            ?.toString()
+            ?: "—"
+        AlertDialog(
+            onDismissRequest = { showSwitchToFullDialog = false },
+            title = { Text(stringResource(R.string.dialog_switch_to_full_title)) },
+            text = { Text(stringResource(R.string.dialog_switch_to_full_body, roundedMean)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSwitchToFullDialog = false
+                        viewModel.switchToFullDayMode()
+                    },
+                ) {
+                    Text(stringResource(R.string.action_switch))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSwitchToFullDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             },
         )
     }

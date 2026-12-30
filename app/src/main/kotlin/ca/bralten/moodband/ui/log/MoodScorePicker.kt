@@ -50,12 +50,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ca.bralten.moodband.R
+import ca.bralten.moodband.domain.model.DayPeriod
 import ca.bralten.moodband.domain.mood.FieveDunnerAnchor
 import ca.bralten.moodband.domain.mood.FieveDunnerScale
 import ca.bralten.moodband.ui.theme.moodScoreColor
 
 sealed interface MoodPickerMode {
     data object Baseline : MoodPickerMode
+    data class Period(val period: DayPeriod) : MoodPickerMode
     data class TransientHigh(val baseline: Int) : MoodPickerMode
     data class TransientLow(val baseline: Int) : MoodPickerMode
 }
@@ -79,7 +81,8 @@ fun MoodScorePickerSheet(
     var expandedHintAnchor by rememberSaveable { mutableStateOf<Int?>(null) }
 
     fun isScoreAllowed(score: Int): Boolean = when (mode) {
-        MoodPickerMode.Baseline -> score in FieveDunnerScale.MIN_SCORE..FieveDunnerScale.MAX_SCORE
+        MoodPickerMode.Baseline,
+        is MoodPickerMode.Period -> score in FieveDunnerScale.MIN_SCORE..FieveDunnerScale.MAX_SCORE
         is MoodPickerMode.TransientHigh -> FieveDunnerScale.isValidTransientHigh(mode.baseline, score)
         is MoodPickerMode.TransientLow -> FieveDunnerScale.isValidTransientLow(mode.baseline, score)
     }
@@ -91,6 +94,12 @@ fun MoodScorePickerSheet(
 
     val titleText = when (mode) {
         MoodPickerMode.Baseline -> stringResource(R.string.picker_baseline_title)
+        is MoodPickerMode.Period -> when (mode.period) {
+            DayPeriod.MORNING -> stringResource(R.string.picker_morning_title)
+            DayPeriod.AFTERNOON -> stringResource(R.string.picker_afternoon_title)
+            DayPeriod.EVENING -> stringResource(R.string.picker_evening_title)
+            DayPeriod.FULL_DAY -> stringResource(R.string.picker_baseline_title)
+        }
         is MoodPickerMode.TransientHigh -> stringResource(R.string.picker_high_title, mode.baseline)
         is MoodPickerMode.TransientLow -> stringResource(R.string.picker_low_title, mode.baseline)
     }

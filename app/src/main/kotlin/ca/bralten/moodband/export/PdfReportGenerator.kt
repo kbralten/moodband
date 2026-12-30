@@ -21,9 +21,11 @@ import ca.bralten.moodband.domain.analytics.AnalyticsCalculator
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.IndicatorPolarity
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PdfExportRange
+import ca.bralten.moodband.domain.mood.MoodPeriodFormatting
 import ca.bralten.moodband.ui.charts.renderMoodbandChartsBitmap
 import ca.bralten.moodband.ui.common.formatSleepStagesInline
 import java.io.File
@@ -337,6 +339,7 @@ class PdfReportGenerator(
                 indicators = reportIndicators,
                 indicatorRows = indicatorRows,
                 showObserver = hasObserverSummary,
+                expandThreePeriod = range is PdfExportRange.Monthly,
             )
             canvas.drawBitmap(
                 chartBitmap,
@@ -511,17 +514,17 @@ class PdfReportGenerator(
         return if (includeSleep) {
             listOf(
                 TableColumn("Date", 78f),
-                TableColumn("Mood (Base / Hi / Lo)", 88f),
-                TableColumn("Sleep & Note", 104f),
-                TableColumn("Medications", 142f),
-                TableColumn("Daily Note", CONTENT_WIDTH - 78f - 88f - 104f - 142f),
+                TableColumn("Mood / Periods", 102f),
+                TableColumn("Sleep & Note", 98f),
+                TableColumn("Medications", 136f),
+                TableColumn("Daily Note", CONTENT_WIDTH - 78f - 102f - 98f - 136f),
             )
         } else {
             listOf(
                 TableColumn("Date", 82f),
-                TableColumn("Mood (Base / Hi / Lo)", 96f),
-                TableColumn("Medications", 182f),
-                TableColumn("Daily Note", CONTENT_WIDTH - 82f - 96f - 182f),
+                TableColumn("Mood / Periods", 110f),
+                TableColumn("Medications", 174f),
+                TableColumn("Daily Note", CONTENT_WIDTH - 82f - 110f - 174f),
             )
         }
     }
@@ -536,18 +539,47 @@ class PdfReportGenerator(
     ): List<CharSequence> {
         val dateText = date.format(rowDateFormatter)
         val moodText = buildString {
-            append(entry?.baselineMood?.toString() ?: "—")
-            if (entry != null && (entry.transientHigh != null || entry.transientLow != null)) {
-                append("\nHi: ${entry.transientHigh ?: "—"} / Lo: ${entry.transientLow ?: "—"}")
+            if (entry == null) {
+                append("—")
+            } else if (entry.moodMode == MoodLoggingMode.THREE_PERIOD) {
+                append(
+                    MoodPeriodFormatting.formatThreePeriodSummary(
+                        entry.morningMood,
+                        entry.afternoonMood,
+                        entry.eveningMood,
+                    ),
+                )
+                if (entry.loggedPeriodCount >= 2 && entry.dailyMoodMean != null) {
+                    append("\nAvg: ${MoodPeriodFormatting.formatMeanCompact(entry.dailyMoodMean, locale)}")
+                }
+            } else {
+                append(entry.baselineMood?.toString() ?: "—")
+                if (entry.transientHigh != null || entry.transientLow != null) {
+                    append("\nHi: ${entry.transientHigh ?: "—"} / Lo: ${entry.transientLow ?: "—"}")
+                }
             }
             if (observer != null) {
-                append("\n${observer.resolvedLabel}: ${observer.baselineMood?.toString() ?: "—"}")
-                if (entry?.baselineMood != null && observer.baselineMood != null) {
-                    val gap = abs(entry.baselineMood - observer.baselineMood)
-                    if (gap >= 10) append(" (Δ $gap)")
+                val gap = entry?.let { MoodPeriodFormatting.computeSelfMinusObserverDiff(it, observer) }
+                val gapTag = if (gap != null && abs(gap) >= 10.0) {
+                    " (Δ ${abs(gap).roundToInt()})"
+                } else {
+                    ""
                 }
-                if (observer.transientHigh != null || observer.transientLow != null) {
-                    append("\n  Hi: ${observer.transientHigh ?: "—"} / Lo: ${observer.transientLow ?: "—"}")
+                if (observer.moodMode == MoodLoggingMode.THREE_PERIOD) {
+                    append(
+                        "\nObs (${observer.resolvedLabel}): ${
+                            MoodPeriodFormatting.formatThreePeriodSummary(
+                                observer.morningMood,
+                                observer.afternoonMood,
+                                observer.eveningMood,
+                            )
+                        }$gapTag",
+                    )
+                } else {
+                    append("\n${observer.resolvedLabel}: ${observer.baselineMood?.toString() ?: "—"}$gapTag")
+                    if (observer.transientHigh != null || observer.transientLow != null) {
+                        append("\n  Hi: ${observer.transientHigh ?: "—"} / Lo: ${observer.transientLow ?: "—"}")
+                    }
                 }
             }
         }

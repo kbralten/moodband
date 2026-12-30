@@ -46,7 +46,9 @@ import androidx.compose.ui.unit.dp
 import ca.bralten.moodband.R
 import ca.bralten.moodband.data.exchange.ObserverSyncManager
 import ca.bralten.moodband.data.exchange.SingleDayObsCodec
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
+import ca.bralten.moodband.domain.mood.MoodPeriodFormatting
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -66,7 +68,17 @@ fun SingleDayObsShareDialog(
     val dateFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault())
     val summaryText = remember(log) {
         buildString {
-            append(log.baselineMood?.let { "Mood: $it" } ?: "Mood: —")
+            if (log.moodMode == MoodLoggingMode.THREE_PERIOD) {
+                append(
+                    MoodPeriodFormatting.formatThreePeriodSummary(
+                        morning = log.morningMood,
+                        afternoon = log.afternoonMood,
+                        evening = log.eveningMood,
+                    ),
+                )
+            } else {
+                append(log.baselineMood?.let { "Mood: $it" } ?: "Mood: —")
+            }
             val activeCount = log.indicatorScores.count { it.value >= 1 } + log.unknownIndicatorScores.size
             if (activeCount > 0) append("  •  $activeCount indicator(s)")
             if (log.note.isNotBlank()) append("  •  Note included")

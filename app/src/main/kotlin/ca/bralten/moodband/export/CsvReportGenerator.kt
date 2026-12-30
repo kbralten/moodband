@@ -6,10 +6,12 @@ import androidx.core.content.FileProvider
 import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DoseType
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PdfExportRange
 import ca.bralten.moodband.domain.model.SleepSource
+import ca.bralten.moodband.domain.mood.MoodPeriodFormatting
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -97,9 +99,14 @@ class CsvReportGenerator(
 
             val headers = buildList {
                 add("date")
+                add("mood_mode")
+                add("mood_daily_mean")
                 add("baseline_mood")
                 add("transient_high")
                 add("transient_low")
+                add("mood_morning")
+                add("mood_afternoon")
+                add("mood_evening")
                 if (includeSleep) {
                     add("sleep_minutes")
                     add("sleep_source")
@@ -121,9 +128,14 @@ class CsvReportGenerator(
                 add("daily_note")
                 if (hasObserver) {
                     add("observer_label")
+                    add("observer_mood_mode")
+                    add("observer_mood_daily_mean")
                     add("observer_baseline_mood")
                     add("observer_transient_high")
                     add("observer_transient_low")
+                    add("observer_mood_morning")
+                    add("observer_mood_afternoon")
+                    add("observer_mood_evening")
                     for (indicator in observerIndicators) {
                         add("observer_indicator_${indicator.name.lowercase(Locale.US)}")
                     }
@@ -159,11 +171,18 @@ class CsvReportGenerator(
                     }
                 }.orEmpty()
 
+                val entryIsThreePeriod = entry?.moodMode == MoodLoggingMode.THREE_PERIOD
+                val obsIsThreePeriod = observer?.moodMode == MoodLoggingMode.THREE_PERIOD
                 val row = buildList {
                     add(date.toString())
-                    add(entry?.baselineMood?.toString() ?: "")
-                    add(entry?.transientHigh?.toString() ?: "")
-                    add(entry?.transientLow?.toString() ?: "")
+                    add(entry?.moodMode?.name.orEmpty())
+                    add(MoodPeriodFormatting.formatMeanForCsv(entry?.dailyMoodMean))
+                    add(if (entry != null && !entryIsThreePeriod) entry.baselineMood?.toString() ?: "" else "")
+                    add(if (entry != null && !entryIsThreePeriod) entry.transientHigh?.toString() ?: "" else "")
+                    add(if (entry != null && !entryIsThreePeriod) entry.transientLow?.toString() ?: "" else "")
+                    add(if (entry != null && entryIsThreePeriod) entry.morningMood?.toString() ?: "" else "")
+                    add(if (entry != null && entryIsThreePeriod) entry.afternoonMood?.toString() ?: "" else "")
+                    add(if (entry != null && entryIsThreePeriod) entry.eveningMood?.toString() ?: "" else "")
                     if (includeSleep) {
                         add(entry?.sleepMinutes?.toString() ?: "")
                         add(
@@ -203,9 +222,14 @@ class CsvReportGenerator(
                     add(entry?.dailyNote.orEmpty())
                     if (hasObserver) {
                         add(observer?.resolvedLabel.orEmpty())
-                        add(observer?.baselineMood?.toString() ?: "")
-                        add(observer?.transientHigh?.toString() ?: "")
-                        add(observer?.transientLow?.toString() ?: "")
+                        add(observer?.moodMode?.name.orEmpty())
+                        add(MoodPeriodFormatting.formatMeanForCsv(observer?.dailyMoodMean))
+                        add(if (observer != null && !obsIsThreePeriod) observer.baselineMood?.toString() ?: "" else "")
+                        add(if (observer != null && !obsIsThreePeriod) observer.transientHigh?.toString() ?: "" else "")
+                        add(if (observer != null && !obsIsThreePeriod) observer.transientLow?.toString() ?: "" else "")
+                        add(if (observer != null && obsIsThreePeriod) observer.morningMood?.toString() ?: "" else "")
+                        add(if (observer != null && obsIsThreePeriod) observer.afternoonMood?.toString() ?: "" else "")
+                        add(if (observer != null && obsIsThreePeriod) observer.eveningMood?.toString() ?: "" else "")
                         for (indicator in observerIndicators) {
                             add(
                                 if (observer != null) {

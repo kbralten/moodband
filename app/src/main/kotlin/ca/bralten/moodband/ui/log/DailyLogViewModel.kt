@@ -17,8 +17,10 @@ import ca.bralten.moodband.data.repository.MoodLogRepository
 import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
+import ca.bralten.moodband.domain.model.DayPeriod
 import ca.bralten.moodband.domain.model.DoseType
 import ca.bralten.moodband.domain.model.MedicationMaster
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.PreviouslyLoggedMedication
@@ -30,6 +32,7 @@ import ca.bralten.moodband.domain.time.EffectiveDateResolver
 import java.time.Clock
 import java.time.LocalDate
 import java.time.ZonedDateTime
+import kotlin.math.roundToInt
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -53,9 +56,14 @@ data class DailyLogUiState(
     val isOvernightCutoffAttribution: Boolean = false,
     val preferences: UserPreferences = UserPreferences(),
     val hasExistingEntry: Boolean = false,
+    val moodMode: MoodLoggingMode = MoodLoggingMode.FULL_DAY,
     val baselineMood: Int? = null,
     val transientHigh: Int? = null,
     val transientLow: Int? = null,
+    val morningMood: Int? = null,
+    val afternoonMood: Int? = null,
+    val eveningMood: Int? = null,
+    val hasManuallyEditedMeds: Boolean = false,
     val dailyNote: String = "",
     val sleepMinutes: Int? = null,
     val sleepSource: SleepSource = SleepSource.NONE,
@@ -78,9 +86,19 @@ data class DailyLogUiState(
     val observerEntry: ObserverLog? = null,
     val hasAnyUnknownObserverIndicators: Boolean = false,
 ) {
+    val isScheduledMedsDeferred: Boolean
+        get() = moodMode == MoodLoggingMode.THREE_PERIOD &&
+            !hasManuallyEditedMeds &&
+            medicationLogs.none { it.doseType == DoseType.SCHEDULED } &&
+            eveningMood == null &&
+            activeMedMasters.any { it.isScheduled }
+
     val canSave: Boolean
         get() = isDirty || (!hasExistingEntry && (
             baselineMood != null ||
+                morningMood != null ||
+                afternoonMood != null ||
+                eveningMood != null ||
                 dailyNote.isNotBlank() ||
                 sleepMinutes != null ||
                 sleepNote.isNotBlank() ||
@@ -179,6 +197,7 @@ class DailyLogViewModel(
                                 date = state.selectedDate,
                                 existingLog = null,
                                 activeMasters = activeMeds,
+                                moodMode = state.moodMode,
                             ),
                         )
                     } else {
@@ -302,16 +321,27 @@ class DailyLogViewModel(
             } else {
                 false
             }
-            val draftMedLogs = MoodLogRepository.buildInitialDraftMedLogs(date, existing, activeMeds)
+            val effectiveMode = existing?.moodMode ?: prefs.defaultMoodLoggingMode
+            val draftMedLogs = MoodLogRepository.buildInitialDraftMedLogs(
+                date = date,
+                existingLog = existing,
+                activeMasters = activeMeds,
+                moodMode = effectiveMode,
+            )
 
             _uiState.update {
                 it.copy(
                     selectedDate = date,
                     preferences = prefs,
                     hasExistingEntry = existing != null,
+                    moodMode = effectiveMode,
                     baselineMood = existing?.baselineMood,
                     transientHigh = existing?.transientHigh,
                     transientLow = existing?.transientLow,
+                    morningMood = existing?.morningMood,
+                    afternoonMood = existing?.afternoonMood,
+                    eveningMood = existing?.eveningMood,
+                    hasManuallyEditedMeds = existing?.medicationLogs?.isNotEmpty() == true,
                     dailyNote = existing?.dailyNote.orEmpty(),
                     sleepMinutes = existing?.sleepMinutes,
                     sleepSource = existing?.sleepSource ?: SleepSource.NONE,
@@ -367,6 +397,98 @@ class DailyLogViewModel(
             val base = state.baselineMood ?: return@update state
             val valid = score?.takeIf { FieveDunnerScale.isValidTransientLow(base, it) }
             state.copy(transientLow = valid, isDirty = true)
+        }
+    }
+
+    fun setPeriodMood(period: DayPeriod, score: Int?) {
+        _uiState.update { state ->
+            val clamped = score?.coerceIn(FieveDunnerScale.MIN_SCORE, FieveDunnerScale.MAX_SCORE)
+            val updatedMeds = if (
+                period == DayPeriod.EVENING &&
+                clamped != null &&
+                !state.hasManuallyEditedMeds &&
+                state.medicationLogs.none { it.doseType == DoseType.SCHEDULED }
+            ) {
+                state.medicationLogs + MoodLogRepository.buildDefaultScheduledMedLogs(
+                    date = state.selectedDate,
+                    activeMasters = state.activeMedMasters,
+                )
+            } else {
+                state.medicationLogs
+            }
+            when (period) {
+                DayPeriod.MORNING -> state.copy(morningMood = clamped, medicationLogs = updatedMeds, isDirty = true)
+                DayPeriod.AFTERNOON -> state.copy(afternoonMood = clamped, medicationLogs = updatedMeds, isDirty = true)
+                DayPeriod.EVENING -> state.copy(eveningMood = clamped, medicationLogs = updatedMeds, isDirty = true)
+                DayPeriod.FULL_DAY -> state
+            }
+        }
+    }
+
+    fun switchToThreePeriodMode() {
+        _uiState.update { state ->
+            val clearedMeds = if (!state.hasExistingEntry && !state.hasManuallyEditedMeds) {
+                state.medicationLogs.filterNot { it.doseType == DoseType.SCHEDULED }
+            } else {
+                state.medicationLogs
+            }
+            state.copy(
+                moodMode = MoodLoggingMode.THREE_PERIOD,
+                baselineMood = null,
+                transientHigh = null,
+                transientLow = null,
+                morningMood = null,
+                afternoonMood = null,
+                eveningMood = null,
+                medicationLogs = clearedMeds,
+                isDirty = true,
+            )
+        }
+    }
+
+    fun switchToFullDayMode() {
+        _uiState.update { state ->
+            val prefill = listOfNotNull(state.morningMood, state.afternoonMood, state.eveningMood)
+                .takeIf { it.isNotEmpty() }
+                ?.average()
+                ?.roundToInt()
+            val updatedMeds = if (
+                !state.hasManuallyEditedMeds &&
+                state.medicationLogs.none { it.doseType == DoseType.SCHEDULED }
+            ) {
+                state.medicationLogs + MoodLogRepository.buildDefaultScheduledMedLogs(
+                    date = state.selectedDate,
+                    activeMasters = state.activeMedMasters,
+                )
+            } else {
+                state.medicationLogs
+            }
+            state.copy(
+                moodMode = MoodLoggingMode.FULL_DAY,
+                baselineMood = prefill,
+                transientHigh = null,
+                transientLow = null,
+                morningMood = null,
+                afternoonMood = null,
+                eveningMood = null,
+                medicationLogs = updatedMeds,
+                isDirty = true,
+            )
+        }
+    }
+
+    fun populateDeferredScheduledMedsNow() {
+        _uiState.update { state ->
+            if (state.medicationLogs.any { it.doseType == DoseType.SCHEDULED }) return@update state
+            val defaults = MoodLogRepository.buildDefaultScheduledMedLogs(
+                date = state.selectedDate,
+                activeMasters = state.activeMedMasters,
+            )
+            state.copy(
+                medicationLogs = state.medicationLogs + defaults,
+                hasManuallyEditedMeds = true,
+                isDirty = true,
+            )
         }
     }
 
@@ -515,7 +637,7 @@ class DailyLogViewModel(
                     item
                 }
             }
-            state.copy(medicationLogs = updated, isDirty = true)
+            state.copy(medicationLogs = updated, hasManuallyEditedMeds = true, isDirty = true)
         }
     }
 
@@ -538,7 +660,7 @@ class DailyLogViewModel(
                     item
                 }
             }
-            state.copy(medicationLogs = updated, isDirty = true)
+            state.copy(medicationLogs = updated, hasManuallyEditedMeds = true, isDirty = true)
         }
     }
 
@@ -549,7 +671,7 @@ class DailyLogViewModel(
                 master = master,
                 date = state.selectedDate,
             )
-            state.copy(medicationLogs = updated, isDirty = true)
+            state.copy(medicationLogs = updated, hasManuallyEditedMeds = true, isDirty = true)
         }
     }
 
@@ -565,7 +687,7 @@ class DailyLogViewModel(
                     it.medicationNameSnapshot.equals(target.medicationNameSnapshot, ignoreCase = true) &&
                     it.unitSnapshot.equals(target.unitSnapshot, ignoreCase = true)
             }
-            state.copy(medicationLogs = updated, isDirty = true)
+            state.copy(medicationLogs = updated, hasManuallyEditedMeds = true, isDirty = true)
         }
     }
 
@@ -588,7 +710,7 @@ class DailyLogViewModel(
                 dose = dose,
                 timingNote = timingNote,
             )
-            state.copy(medicationLogs = updated, isDirty = true)
+            state.copy(medicationLogs = updated, hasManuallyEditedMeds = true, isDirty = true)
         }
     }
 
@@ -611,12 +733,24 @@ class DailyLogViewModel(
                 sleepDeepMinutes = state.sleepDeepMinutes,
                 medicationLogs = state.medicationLogs,
                 indicatorScores = state.indicatorScores,
+                moodMode = state.moodMode,
+                morningMood = state.morningMood,
+                afternoonMood = state.afternoonMood,
+                eveningMood = state.eveningMood,
             )
             moodLogRepository.saveDailyLog(log)
             val reloaded = moodLogRepository.getLogForDate(state.selectedDate)
             _uiState.update {
                 it.copy(
                     hasExistingEntry = true,
+                    moodMode = reloaded?.moodMode ?: it.moodMode,
+                    baselineMood = reloaded?.baselineMood,
+                    transientHigh = reloaded?.transientHigh,
+                    transientLow = reloaded?.transientLow,
+                    morningMood = reloaded?.morningMood,
+                    afternoonMood = reloaded?.afternoonMood,
+                    eveningMood = reloaded?.eveningMood,
+                    hasManuallyEditedMeds = reloaded?.medicationLogs?.isNotEmpty() == true,
                     sleepSource = reloaded?.sleepSource ?: it.sleepSource,
                     sleepRemMinutes = reloaded?.sleepRemMinutes,
                     sleepLightMinutes = reloaded?.sleepLightMinutes,

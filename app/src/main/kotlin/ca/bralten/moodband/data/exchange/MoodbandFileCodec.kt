@@ -1,5 +1,6 @@
 package ca.bralten.moodband.data.exchange
 
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import java.io.ByteArrayInputStream
@@ -10,10 +11,13 @@ import java.util.zip.GZIPOutputStream
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 @Serializable
 data class MoodbandBatchEnvelopeV1(
@@ -36,6 +40,10 @@ data class ObserverEntryDto(
     val indicators: Map<String, Int> = emptyMap(),
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
+    val moodMode: String = MoodLoggingMode.FULL_DAY.name,
+    val morningMood: Int? = null,
+    val afternoonMood: Int? = null,
+    val eveningMood: Int? = null,
 )
 
 sealed interface MoodbandDecodeResult {
@@ -44,7 +52,7 @@ sealed interface MoodbandDecodeResult {
 }
 
 object MoodbandFileCodec {
-    const val CURRENT_SCHEMA_VERSION = 1
+    const val CURRENT_SCHEMA_VERSION = 2
     const val FILE_EXTENSION = "moodband"
     const val MIME_TYPE = "application/vnd.moodband+json"
     private const val MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024 // 16 MB safety cap
@@ -119,19 +127,31 @@ object MoodbandFileCodec {
             if (!validDate) {
                 return MoodbandDecodeResult.Error("Invalid .moodband file: bad date '${entry.logDate}'.")
             }
+            if (!MoodLoggingMode.isValidKey(entry.moodMode)) {
+                return MoodbandDecodeResult.Error("Invalid .moodband file: unsupported moodMode '${entry.moodMode}'.")
+            }
         }
 
         return MoodbandDecodeResult.Success(envelope)
     }
 
     /**
-     * Sequential migration seam for future envelope versions (e.g. v1 -> v2).
+     * Sequential migration seam for envelope versions (e.g. v1 -> v2).
      */
     private fun migrateToLatest(root: JsonObject, fromVersion: Int): JsonObject {
         var current = root
         var version = fromVersion
         while (version < CURRENT_SCHEMA_VERSION) {
             current = when (version) {
+                1 -> buildJsonObject {
+                    for ((k, v) in current) {
+                        if (k == "schemaVersion") {
+                            put(k, JsonPrimitive(2))
+                        } else {
+                            put(k, v)
+                        }
+                    }
+                }
                 else -> current
             }
             version++
@@ -157,19 +177,25 @@ object MoodbandFileCodec {
                     unknownScores[cleanKey] = severity
                 }
             }
+            val mode = MoodLoggingMode.fromKey(dto.moodMode)
+            val isThreePeriod = mode == MoodLoggingMode.THREE_PERIOD
             ObserverLog(
                 date = LocalDate.parse(dto.logDate),
                 subjectId = targetSubjectId,
                 observerId = envelope.observerId,
                 observerLabel = envelope.observerLabel,
-                baselineMood = dto.baselineMood,
-                transientHigh = dto.transientHigh,
-                transientLow = dto.transientLow,
+                baselineMood = if (isThreePeriod) null else dto.baselineMood,
+                transientHigh = if (isThreePeriod) null else dto.transientHigh,
+                transientLow = if (isThreePeriod) null else dto.transientLow,
                 note = dto.note,
                 indicatorScores = knownScores,
                 unknownIndicatorScores = unknownScores,
                 createdAtEpochMillis = dto.createdAtEpochMillis,
                 updatedAtEpochMillis = dto.updatedAtEpochMillis,
+                moodMode = mode,
+                morningMood = if (isThreePeriod) dto.morningMood else null,
+                afternoonMood = if (isThreePeriod) dto.afternoonMood else null,
+                eveningMood = if (isThreePeriod) dto.eveningMood else null,
             )
         }
     }
@@ -194,15 +220,20 @@ object MoodbandFileCodec {
                     mergedIndicators[rawId] = sev
                 }
             }
+            val isThreePeriod = log.moodMode == MoodLoggingMode.THREE_PERIOD
             ObserverEntryDto(
                 logDate = log.date.toString(),
-                baselineMood = log.baselineMood,
-                transientHigh = log.transientHigh,
-                transientLow = log.transientLow,
+                baselineMood = if (isThreePeriod) null else log.baselineMood,
+                transientHigh = if (isThreePeriod) null else log.transientHigh,
+                transientLow = if (isThreePeriod) null else log.transientLow,
                 note = log.note,
                 indicators = mergedIndicators,
                 createdAtEpochMillis = log.createdAtEpochMillis,
                 updatedAtEpochMillis = log.updatedAtEpochMillis,
+                moodMode = log.moodMode.name,
+                morningMood = if (isThreePeriod) log.morningMood else null,
+                afternoonMood = if (isThreePeriod) log.afternoonMood else null,
+                eveningMood = if (isThreePeriod) log.eveningMood else null,
             )
         }
         return MoodbandBatchEnvelopeV1(

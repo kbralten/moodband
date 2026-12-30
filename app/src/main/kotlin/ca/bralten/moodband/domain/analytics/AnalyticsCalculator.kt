@@ -9,15 +9,17 @@ import ca.bralten.moodband.domain.model.IndicatorIncidence
 import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.IndicatorRowMode
 import ca.bralten.moodband.domain.model.IndicatorTrackRow
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverDivergenceSummary
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
+import ca.bralten.moodband.domain.mood.MoodPeriodFormatting
 import kotlin.math.abs
 
 object AnalyticsCalculator {
   fun summarize(entries: List<DailyLog>): AnalyticsSummary {
-    val moodEntries = entries.filter { it.baselineMood != null }
-    val baselineScores = moodEntries.mapNotNull { it.baselineMood }
+    val moodEntries = entries.filter { it.hasMoodData }
+    val baselineScores = moodEntries.mapNotNull { it.dailyMoodMean }
 
     val meanBaseline = if (baselineScores.isNotEmpty()) {
       baselineScores.average()
@@ -26,19 +28,25 @@ object AnalyticsCalculator {
     }
 
     val highest = moodEntries
-      .flatMap { listOfNotNull(it.baselineMood, it.transientHigh) }
+      .mapNotNull { it.dailyMoodMax }
       .maxOrNull()
 
     val lowest = moodEntries
-      .flatMap { listOfNotNull(it.baselineMood, it.transientLow) }
+      .mapNotNull { it.dailyMoodMin }
       .minOrNull()
 
     val transientAmplitudes = moodEntries.mapNotNull { entry ->
-      val base = entry.baselineMood ?: return@mapNotNull null
-      if (entry.transientHigh == null && entry.transientLow == null) return@mapNotNull null
-      val upper = entry.transientHigh ?: base
-      val lower = entry.transientLow ?: base
-      (upper - lower).coerceAtLeast(0)
+      if (entry.moodMode == MoodLoggingMode.THREE_PERIOD) {
+        val minScore = entry.dailyMoodMin ?: return@mapNotNull null
+        val maxScore = entry.dailyMoodMax ?: return@mapNotNull null
+        if (maxScore > minScore) maxScore - minScore else null
+      } else {
+        val base = entry.baselineMood ?: return@mapNotNull null
+        if (entry.transientHigh == null && entry.transientLow == null) return@mapNotNull null
+        val upper = entry.transientHigh ?: base
+        val lower = entry.transientLow ?: base
+        (upper - lower).coerceAtLeast(0)
+      }
     }
 
     val daysWithTransients = transientAmplitudes.size
@@ -172,6 +180,20 @@ object AnalyticsCalculator {
         observerTransientLow = obs?.transientLow,
         observerLabel = obs?.resolvedLabel,
         observerIndicatorScores = obs?.indicatorScores?.filterValues { it in 1..OrthogonalIndicator.MAX_SEVERITY }.orEmpty(),
+        moodMode = entry?.moodMode ?: MoodLoggingMode.FULL_DAY,
+        morningMood = entry?.morningMood,
+        afternoonMood = entry?.afternoonMood,
+        eveningMood = entry?.eveningMood,
+        dailyMoodMean = entry?.dailyMoodMean,
+        dailyMoodMin = entry?.dailyMoodMin,
+        dailyMoodMax = entry?.dailyMoodMax,
+        observerMoodMode = obs?.moodMode ?: MoodLoggingMode.FULL_DAY,
+        observerMorningMood = obs?.morningMood,
+        observerAfternoonMood = obs?.afternoonMood,
+        observerEveningMood = obs?.eveningMood,
+        observerDailyMoodMean = obs?.dailyMoodMean,
+        observerDailyMoodMin = obs?.dailyMoodMin,
+        observerDailyMoodMax = obs?.dailyMoodMax,
       )
     }
   }
@@ -217,21 +239,19 @@ object AnalyticsCalculator {
     val observerByDate = ObserverLogRepository.selectLatestPerDate(observerEntries)
     if (observerByDate.isEmpty()) return ObserverDivergenceSummary()
 
-    val observerBaselines = observerByDate.values.mapNotNull { it.baselineMood }
+    val observerBaselines = observerByDate.values.mapNotNull { it.dailyMoodMean }
     val observerOnlyDays = observerByDate.keys.count { it !in primaryByDate }
 
-    val signedDiffs = mutableListOf<Int>()
+    val signedDiffs = mutableListOf<Double>()
     var notableMoodGapDays = 0
     var notableIndicatorGapDays = 0
 
     for ((date, obs) in observerByDate) {
       val self = primaryByDate[date] ?: continue
-      val selfBase = self.baselineMood
-      val obsBase = obs.baselineMood
-      if (selfBase != null && obsBase != null) {
-        val diff = selfBase - obsBase
+      val diff = MoodPeriodFormatting.computeSelfMinusObserverDiff(self, obs)
+      if (diff != null) {
         signedDiffs.add(diff)
-        if (abs(diff) >= 10) notableMoodGapDays++
+        if (abs(diff) >= 10.0) notableMoodGapDays++
       }
 
       val primaryPresent = self.indicatorScores.filterValues { it in 1..OrthogonalIndicator.MAX_SEVERITY }.keys

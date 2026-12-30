@@ -26,6 +26,38 @@ enum class DoseType {
   PRN,
 }
 
+enum class MoodLoggingMode {
+  FULL_DAY,
+  THREE_PERIOD;
+
+  companion object {
+    fun fromKey(raw: String?): MoodLoggingMode {
+      val clean = raw?.trim()?.uppercase()
+      return when (clean) {
+        THREE_PERIOD.name -> THREE_PERIOD
+        else -> FULL_DAY
+      }
+    }
+
+    fun isValidKey(raw: String?): Boolean {
+      val clean = raw?.trim()?.uppercase() ?: return false
+      return clean == FULL_DAY.name || clean == THREE_PERIOD.name
+    }
+  }
+}
+
+enum class DayPeriod(val shortLabel: String, val displayName: String) {
+  FULL_DAY("Day", "Full Day"),
+  MORNING("AM", "Morning"),
+  AFTERNOON("PM", "Afternoon"),
+  EVENING("EVE", "Evening"),
+}
+
+enum class ThreePeriodReminderMode {
+  EVENING_ONLY,
+  ALL_THREE_SLOTS,
+}
+
 enum class AnalyticsWindow(val label: String, val daysBack: Long?) {
   DAYS_7("7D", 7L),
   DAYS_30("30D", 30L),
@@ -76,12 +108,58 @@ data class ObserverLog(
   val unknownIndicatorScores: Map<String, Int> = emptyMap(),
   val createdAtEpochMillis: Long = 0L,
   val updatedAtEpochMillis: Long = 0L,
+  val moodMode: MoodLoggingMode = MoodLoggingMode.FULL_DAY,
+  val morningMood: Int? = null,
+  val afternoonMood: Int? = null,
+  val eveningMood: Int? = null,
 ) {
   val resolvedLabel: String
     get() = observerLabel.trim().ifBlank { "Observer" }
 
   val hasUnknownIndicators: Boolean
     get() = unknownIndicatorScores.isNotEmpty()
+
+  val loggedPeriodCount: Int
+    get() = if (moodMode == MoodLoggingMode.THREE_PERIOD) {
+      listOfNotNull(morningMood, afternoonMood, eveningMood).size
+    } else {
+      if (baselineMood != null) 1 else 0
+    }
+
+  val hasMoodData: Boolean
+    get() = dailyMoodMean != null
+
+  val dailyMoodMean: Double?
+    get() = ca.bralten.moodband.domain.mood.MoodPeriodFormatting.computeDailyMean(
+      mode = moodMode,
+      baseline = baselineMood,
+      morning = morningMood,
+      afternoon = afternoonMood,
+      evening = eveningMood,
+    )
+
+  val roundedDailyMoodMean: Int?
+    get() = dailyMoodMean?.let { kotlin.math.round(it).toInt() }
+
+  val dailyMoodMin: Int?
+    get() = ca.bralten.moodband.domain.mood.MoodPeriodFormatting.computeDailyMin(
+      mode = moodMode,
+      baseline = baselineMood,
+      transientLow = transientLow,
+      morning = morningMood,
+      afternoon = afternoonMood,
+      evening = eveningMood,
+    )
+
+  val dailyMoodMax: Int?
+    get() = ca.bralten.moodband.domain.mood.MoodPeriodFormatting.computeDailyMax(
+      mode = moodMode,
+      baseline = baselineMood,
+      transientHigh = transientHigh,
+      morning = morningMood,
+      afternoon = afternoonMood,
+      evening = eveningMood,
+    )
 }
 
 data class ObserverDivergenceSummary(
@@ -148,9 +226,55 @@ data class DailyLog(
   val indicatorScores: Map<OrthogonalIndicator, Int> = emptyMap(),
   val createdAtEpochMillis: Long = 0L,
   val updatedAtEpochMillis: Long = 0L,
+  val moodMode: MoodLoggingMode = MoodLoggingMode.FULL_DAY,
+  val morningMood: Int? = null,
+  val afternoonMood: Int? = null,
+  val eveningMood: Int? = null,
 ) {
   val hasSleepStages: Boolean
     get() = sleepRemMinutes != null || sleepLightMinutes != null || sleepDeepMinutes != null
+
+  val loggedPeriodCount: Int
+    get() = if (moodMode == MoodLoggingMode.THREE_PERIOD) {
+      listOfNotNull(morningMood, afternoonMood, eveningMood).size
+    } else {
+      if (baselineMood != null) 1 else 0
+    }
+
+  val hasMoodData: Boolean
+    get() = dailyMoodMean != null
+
+  val dailyMoodMean: Double?
+    get() = ca.bralten.moodband.domain.mood.MoodPeriodFormatting.computeDailyMean(
+      mode = moodMode,
+      baseline = baselineMood,
+      morning = morningMood,
+      afternoon = afternoonMood,
+      evening = eveningMood,
+    )
+
+  val roundedDailyMoodMean: Int?
+    get() = dailyMoodMean?.let { kotlin.math.round(it).toInt() }
+
+  val dailyMoodMin: Int?
+    get() = ca.bralten.moodband.domain.mood.MoodPeriodFormatting.computeDailyMin(
+      mode = moodMode,
+      baseline = baselineMood,
+      transientLow = transientLow,
+      morning = morningMood,
+      afternoon = afternoonMood,
+      evening = eveningMood,
+    )
+
+  val dailyMoodMax: Int?
+    get() = ca.bralten.moodband.domain.mood.MoodPeriodFormatting.computeDailyMax(
+      mode = moodMode,
+      baseline = baselineMood,
+      transientHigh = transientHigh,
+      morning = morningMood,
+      afternoon = afternoonMood,
+      evening = eveningMood,
+    )
 }
 
 data class UserPreferences(
@@ -180,6 +304,11 @@ data class UserPreferences(
   val observerReminderEnabled: Boolean = false,
   val observerReminderTimeMinutes: Int = 20 * 60,
   val lastExportedAtEpochMillis: Long = 0L,
+  val defaultMoodLoggingMode: MoodLoggingMode = MoodLoggingMode.FULL_DAY,
+  val threePeriodReminderMode: ThreePeriodReminderMode = ThreePeriodReminderMode.EVENING_ONLY,
+  val passThePhoneDefaultMoodMode: MoodLoggingMode = MoodLoggingMode.FULL_DAY,
+  val standaloneDefaultMoodMode: MoodLoggingMode = MoodLoggingMode.FULL_DAY,
+  val standaloneThreePeriodReminderMode: ThreePeriodReminderMode = ThreePeriodReminderMode.EVENING_ONLY,
 ) {
   val overnightCutoffTime: LocalTime
     get() = LocalTime.of(overnightCutoffMinutes / 60, overnightCutoffMinutes % 60)
@@ -270,10 +399,27 @@ data class ChartDayPoint(
   val observerTransientLow: Int? = null,
   val observerLabel: String? = null,
   val observerIndicatorScores: Map<OrthogonalIndicator, Int> = emptyMap(),
+  val moodMode: MoodLoggingMode = MoodLoggingMode.FULL_DAY,
+  val morningMood: Int? = null,
+  val afternoonMood: Int? = null,
+  val eveningMood: Int? = null,
+  val dailyMoodMean: Double? = baselineMood?.toDouble(),
+  val dailyMoodMin: Int? = transientLow ?: baselineMood,
+  val dailyMoodMax: Int? = transientHigh ?: baselineMood,
+  val observerMoodMode: MoodLoggingMode = MoodLoggingMode.FULL_DAY,
+  val observerMorningMood: Int? = null,
+  val observerAfternoonMood: Int? = null,
+  val observerEveningMood: Int? = null,
+  val observerDailyMoodMean: Double? = observerBaselineMood?.toDouble(),
+  val observerDailyMoodMin: Int? = observerTransientLow ?: observerBaselineMood,
+  val observerDailyMoodMax: Int? = observerTransientHigh ?: observerBaselineMood,
 ) {
   val hasSleepStages: Boolean
     get() = sleepRemMinutes != null || sleepLightMinutes != null || sleepDeepMinutes != null
 
+  val hasPrimaryMood: Boolean
+    get() = dailyMoodMean != null
+
   val hasObserverData: Boolean
-    get() = observerBaselineMood != null || observerIndicatorScores.isNotEmpty()
+    get() = observerDailyMoodMean != null || observerIndicatorScores.isNotEmpty()
 }

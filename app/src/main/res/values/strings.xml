@@ -151,10 +151,10 @@
     <string name="insights_chart_title">Mood Band &amp; Correlations</string>
     <string name="insights_chart_subtitle">Tap any point on the timeline to inspect that day.</string>
     <string name="insights_stats_header">Summary Statistics (%1$s)</string>
-    <string name="insights_stat_mean_baseline">Mean Baseline</string>
+    <string name="insights_stat_mean_baseline">Mean Daily Mood</string>
     <string name="insights_stat_range">Range (Low–High)</string>
-    <string name="insights_stat_includes_transients">Includes transients</string>
-    <string name="insights_stat_transients">Transients</string>
+    <string name="insights_stat_includes_transients">Includes swings &amp; periods</string>
+    <string name="insights_stat_transients">Intraday Swings</string>
     <string name="insights_stat_no_swings">No swings logged</string>
     <string name="insights_stat_med_adherence">Med Adherence</string>
     <string name="insights_stat_avg_sleep">Average Sleep Duration</string>
@@ -402,4 +402,43 @@
     <string name="settings_scan_single_day_desc">Quickly merge one day shared via QR code or moodband://obs link</string>
     <string name="settings_scan_single_day_dialog_title">Import Single-Day Rating</string>
     <string name="settings_scan_single_day_dialog_body">Scan the Observer\'s single-day QR code or paste a moodband://obs link.</string>
+
+    <!-- Daily Period Logging Enhancement -->
+    <string name="picker_morning_title">Select Morning Mood</string>
+    <string name="picker_afternoon_title">Select Afternoon Mood</string>
+    <string name="picker_evening_title">Select Evening Mood</string>
+
+    <string name="period_morning_title">Morning (AM)</string>
+    <string name="period_afternoon_title">Afternoon (PM)</string>
+    <string name="period_evening_title">Evening (EVE)</string>
+    <string name="period_not_observed">Not Observed</string>
+    <string name="period_not_logged">Tap to score (optional)</string>
+    <string name="period_daily_mean">Daily Mean: %1$s</string>
+    <string name="period_switch_to_three">Split into Morning / Afternoon / Evening</string>
+    <string name="period_switch_to_full">Switch to Full Day</string>
+    <string name="cd_clear_period">Clear %1$s mood</string>
+
+    <string name="dialog_switch_to_three_title">Switch to 3-Period Mode?</string>
+    <string name="dialog_switch_to_three_body">Switching clears today\'s full-day baseline and transient high/low values so you can log Morning, Afternoon, and Evening separately.</string>
+    <string name="dialog_switch_to_full_title">Switch to Full Day Mode?</string>
+    <string name="dialog_switch_to_full_body">Switching clears the individual Morning, Afternoon, and Evening slots and pre-fills the Full Day score with their rounded mean (%1$s).</string>
+
+    <string name="log_meds_deferred_banner">Scheduled medications are deferred until Evening check-in so partial AM/PM saves don\'t count as missed doses.</string>
+    <string name="log_meds_log_now_btn">Log scheduled meds now</string>
+
+    <string name="settings_mood_mode_title">Default Mood Logging Mode</string>
+    <string name="settings_mood_mode_desc">Starting mode for new unlogged days. You can switch any individual day on the check-in screen.</string>
+    <string name="settings_mood_mode_full_day">Full Day + Transients (Default)</string>
+    <string name="settings_mood_mode_full_day_desc">One baseline score per day with optional high/low swings.</string>
+    <string name="settings_mood_mode_three_period">3-Period (Morning / Afternoon / Evening)</string>
+    <string name="settings_mood_mode_three_period_desc">Separate equal-weighted AM, PM, and EVE mood scores.</string>
+
+    <string name="settings_reminder_three_period_title">3-Period Completeness Rule</string>
+    <string name="settings_reminder_three_period_desc">Reminders are silently suppressed once today\'s mood log satisfies this rule.</string>
+    <string name="settings_reminder_evening_only">Require Evening slot only (Default)</string>
+    <string name="settings_reminder_all_three">Require all 3 slots (AM, PM, EVE)</string>
+
+    <string name="settings_observer_default_mode_title">Observer Default Mood Mode</string>
+    <string name="settings_observer_default_mode_full">Full Day</string>
+    <string name="settings_observer_default_mode_three">3-Period</string>
 </resources>

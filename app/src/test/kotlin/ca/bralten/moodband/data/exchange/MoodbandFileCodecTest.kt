@@ -1,9 +1,11 @@
 package ca.bralten.moodband.data.exchange
 
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,7 +43,7 @@ class MoodbandFileCodecTest {
         val decoded = MoodbandFileCodec.decode(gzipped)
         assertTrue(decoded is MoodbandDecodeResult.Success)
         val outEnvelope = (decoded as MoodbandDecodeResult.Success).envelope
-        assertEquals(1, outEnvelope.schemaVersion)
+        assertEquals(2, outEnvelope.schemaVersion)
         assertEquals(7, outEnvelope.appVersionCode)
         assertEquals("Partner", outEnvelope.observerLabel)
 
@@ -49,9 +51,13 @@ class MoodbandFileCodecTest {
         assertEquals(1, domainLogs.size)
         val out = domainLogs[0]
         assertEquals(LocalDate.of(2026, 12, 20), out.date)
+        assertEquals(MoodLoggingMode.FULL_DAY, out.moodMode)
         assertEquals(68, out.baselineMood)
         assertEquals(75, out.transientHigh)
         assertEquals(54, out.transientLow)
+        assertNull(out.morningMood)
+        assertNull(out.afternoonMood)
+        assertNull(out.eveningMood)
         assertEquals(mapOf(OrthogonalIndicator.PRESSURED_SPEECH to 2), out.indicatorScores)
         assertEquals(mapOf("future_ind_v9" to 3), out.unknownIndicatorScores)
         assertEquals(1_000L, out.createdAtEpochMillis)
@@ -59,7 +65,46 @@ class MoodbandFileCodecTest {
     }
 
     @Test
-    fun decodesUncompressedJsonAndRejectsFutureSchemaVersion() {
+    fun roundTripThreePeriodEntriesEnforcesMutualExclusion() {
+        val log = ObserverLog(
+            date = LocalDate.of(2026, 12, 22),
+            subjectId = "subj-1",
+            observerId = "obs-1",
+            observerLabel = "Partner",
+            baselineMood = 99, // must be stripped in THREE_PERIOD mode
+            transientHigh = 100,
+            transientLow = 10,
+            note = "Morning dip, evening recovery",
+            createdAtEpochMillis = 1_000L,
+            updatedAtEpochMillis = 2_000L,
+            moodMode = MoodLoggingMode.THREE_PERIOD,
+            morningMood = 40,
+            afternoonMood = null, // Not Observed
+            eveningMood = 60,
+        )
+
+        val envelope = MoodbandFileCodec.fromDomainLogs(
+            subjectId = "subj-1",
+            observerId = "obs-1",
+            observerLabel = "Partner",
+            logs = listOf(log),
+            appVersionCode = 8,
+            exportedAtEpochMillis = 3_000L,
+        )
+        val decoded = MoodbandFileCodec.decode(MoodbandFileCodec.encodeGzipped(envelope))
+        assertTrue(decoded is MoodbandDecodeResult.Success)
+        val out = MoodbandFileCodec.toDomainLogs((decoded as MoodbandDecodeResult.Success).envelope)[0]
+        assertEquals(MoodLoggingMode.THREE_PERIOD, out.moodMode)
+        assertNull(out.baselineMood)
+        assertNull(out.transientHigh)
+        assertNull(out.transientLow)
+        assertEquals(40, out.morningMood)
+        assertNull(out.afternoonMood)
+        assertEquals(60, out.eveningMood)
+    }
+
+    @Test
+    fun decodesLegacyV1PayloadAsFullDayAndRejectsFutureOrInvalidMode() {
         val rawJson = """
             {
               "schemaVersion": 1,
@@ -83,10 +128,26 @@ class MoodbandFileCodecTest {
 
         val ok = MoodbandFileCodec.decode(rawJson)
         assertTrue(ok is MoodbandDecodeResult.Success)
-        val parsed = MoodbandFileCodec.toDomainLogs((ok as MoodbandDecodeResult.Success).envelope)
+        val env = (ok as MoodbandDecodeResult.Success).envelope
+        assertEquals(2, env.schemaVersion)
+        val parsed = MoodbandFileCodec.toDomainLogs(env)
+        assertEquals(MoodLoggingMode.FULL_DAY, parsed[0].moodMode)
+        assertEquals(52, parsed[0].baselineMood)
+        assertNull(parsed[0].morningMood)
         assertEquals(mapOf(OrthogonalIndicator.IRRITABILITY to 1), parsed[0].indicatorScores)
 
-        val futureJson = """{"schemaVersion": 99, "exportedAtEpochMillis": 1, "subjectId": "s", "observerId": "o", "entries": []}"""
+        val badModeJson = """
+            {
+              "schemaVersion": 2,
+              "exportedAtEpochMillis": 1,
+              "subjectId": "s",
+              "observerId": "o",
+              "entries": [{"logDate": "2026-12-21", "moodMode": "BOGUS", "createdAtEpochMillis": 1, "updatedAtEpochMillis": 1}]
+            }
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        assertTrue(MoodbandFileCodec.decode(badModeJson) is MoodbandDecodeResult.Error)
+
+        val futureJson = """{"schemaVersion": 3, "exportedAtEpochMillis": 1, "subjectId": "s", "observerId": "o", "entries": []}"""
             .toByteArray(Charsets.UTF_8)
         assertTrue(MoodbandFileCodec.decode(futureJson) is MoodbandDecodeResult.Error)
     }

@@ -99,9 +99,11 @@ import ca.bralten.moodband.data.repository.MedicationRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
 import ca.bralten.moodband.domain.model.AppModality
 import ca.bralten.moodband.domain.model.ManualSleepReminderMode
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepSource
 import ca.bralten.moodband.domain.model.SleepTrackingMode
+import ca.bralten.moodband.domain.model.ThreePeriodReminderMode
 import ca.bralten.moodband.domain.model.UserPreferences
 import ca.bralten.moodband.export.GeneratedDebugSleepExport
 import ca.bralten.moodband.export.HealthConnectSleepDebugExporter
@@ -381,6 +383,24 @@ class SettingsViewModel(
         }
     }
 
+    fun setDefaultMoodLoggingMode(mode: MoodLoggingMode) {
+        viewModelScope.launch {
+            preferencesRepository.setDefaultMoodLoggingMode(mode)
+        }
+    }
+
+    fun setThreePeriodReminderMode(mode: ThreePeriodReminderMode) {
+        viewModelScope.launch {
+            preferencesRepository.setThreePeriodReminderMode(mode)
+        }
+    }
+
+    fun setPassThePhoneDefaultMoodMode(mode: MoodLoggingMode) {
+        viewModelScope.launch {
+            preferencesRepository.setPassThePhoneDefaultMoodMode(mode)
+        }
+    }
+
     fun switchToStandaloneObserverMode() {
         viewModelScope.launch {
             preferencesRepository.setAppModality(AppModality.STANDALONE_OBSERVER, markChoiceCompleted = true)
@@ -576,6 +596,42 @@ fun SettingsScreen(
                                 text = formatLocalTime(context, prefs.overnightCutoffTime),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 1b. Default Mood Logging Mode
+            item(key = "mood_mode_section") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.settings_mood_mode_title), style = MaterialTheme.typography.titleMedium)
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(R.string.settings_mood_mode_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(modifier = Modifier.selectableGroup()) {
+                            SleepModeOptionRow(
+                                title = stringResource(R.string.settings_mood_mode_full_day),
+                                subtitle = stringResource(R.string.settings_mood_mode_full_day_desc),
+                                selected = prefs.defaultMoodLoggingMode == MoodLoggingMode.FULL_DAY,
+                                onClick = { viewModel.setDefaultMoodLoggingMode(MoodLoggingMode.FULL_DAY) },
+                                tag = "mood_mode_full_day",
+                            )
+                            SleepModeOptionRow(
+                                title = stringResource(R.string.settings_mood_mode_three_period),
+                                subtitle = stringResource(R.string.settings_mood_mode_three_period_desc),
+                                selected = prefs.defaultMoodLoggingMode == MoodLoggingMode.THREE_PERIOD,
+                                onClick = { viewModel.setDefaultMoodLoggingMode(MoodLoggingMode.THREE_PERIOD) },
+                                tag = "mood_mode_three_period",
                             )
                         }
                     }
@@ -940,6 +996,55 @@ fun SettingsScreen(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            Text(
+                                text = stringResource(R.string.settings_reminder_three_period_title),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_reminder_three_period_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Column(modifier = Modifier.selectableGroup()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .selectable(
+                                            selected = prefs.threePeriodReminderMode == ThreePeriodReminderMode.EVENING_ONLY,
+                                            onClick = { viewModel.setThreePeriodReminderMode(ThreePeriodReminderMode.EVENING_ONLY) },
+                                            role = Role.RadioButton,
+                                        )
+                                        .padding(vertical = 6.dp),
+                                ) {
+                                    RadioButton(
+                                        selected = prefs.threePeriodReminderMode == ThreePeriodReminderMode.EVENING_ONLY,
+                                        onClick = null,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.settings_reminder_evening_only))
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .selectable(
+                                            selected = prefs.threePeriodReminderMode == ThreePeriodReminderMode.ALL_THREE_SLOTS,
+                                            onClick = { viewModel.setThreePeriodReminderMode(ThreePeriodReminderMode.ALL_THREE_SLOTS) },
+                                            role = Role.RadioButton,
+                                        )
+                                        .padding(vertical = 6.dp),
+                                ) {
+                                    RadioButton(
+                                        selected = prefs.threePeriodReminderMode == ThreePeriodReminderMode.ALL_THREE_SLOTS,
+                                        onClick = null,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.settings_reminder_all_three))
+                                }
+                            }
                         }
                     }
                 }
@@ -1024,6 +1129,53 @@ fun SettingsScreen(
                                     )
                                 }
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                            }
+                            HorizontalDivider()
+                            Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                                Text(
+                                    stringResource(R.string.settings_observer_default_mode_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.selectableGroup(),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .selectable(
+                                                selected = prefs.passThePhoneDefaultMoodMode == MoodLoggingMode.FULL_DAY,
+                                                onClick = { viewModel.setPassThePhoneDefaultMoodMode(MoodLoggingMode.FULL_DAY) },
+                                                role = Role.RadioButton,
+                                            )
+                                            .padding(vertical = 4.dp),
+                                    ) {
+                                        RadioButton(
+                                            selected = prefs.passThePhoneDefaultMoodMode == MoodLoggingMode.FULL_DAY,
+                                            onClick = null,
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(stringResource(R.string.settings_observer_default_mode_full))
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .selectable(
+                                                selected = prefs.passThePhoneDefaultMoodMode == MoodLoggingMode.THREE_PERIOD,
+                                                onClick = { viewModel.setPassThePhoneDefaultMoodMode(MoodLoggingMode.THREE_PERIOD) },
+                                                role = Role.RadioButton,
+                                            )
+                                            .padding(vertical = 4.dp),
+                                    ) {
+                                        RadioButton(
+                                            selected = prefs.passThePhoneDefaultMoodMode == MoodLoggingMode.THREE_PERIOD,
+                                            onClick = null,
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(stringResource(R.string.settings_observer_default_mode_three))
+                                    }
+                                }
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))

@@ -1,5 +1,6 @@
 package ca.bralten.moodband.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -23,6 +24,11 @@ data class DailyEntryEntity(
     val sleepDeepMinutes: Int? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
+    @ColumnInfo(defaultValue = "'FULL_DAY'")
+    val moodMode: String = "FULL_DAY",
+    val morningMood: Int? = null,
+    val afternoonMood: Int? = null,
+    val eveningMood: Int? = null,
 )
 
 @Entity(tableName = "medication_masters")
@@ -134,6 +140,11 @@ data class ObserverEntryEntity(
     val observerLabelSnapshot: String,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
+    @ColumnInfo(defaultValue = "'FULL_DAY'")
+    val moodMode: String = "FULL_DAY",
+    val morningMood: Int? = null,
+    val afternoonMood: Int? = null,
+    val eveningMood: Int? = null,
 )
 
 @Entity(

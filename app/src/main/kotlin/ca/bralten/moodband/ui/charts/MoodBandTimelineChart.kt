@@ -39,12 +39,15 @@ import ca.bralten.moodband.domain.model.ChartDayPoint
 import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.IndicatorRowMode
 import ca.bralten.moodband.domain.model.IndicatorTrackRow
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
+import ca.bralten.moodband.domain.mood.MoodPeriodFormatting
 import ca.bralten.moodband.ui.common.formatSleepStagesInline
 import ca.bralten.moodband.ui.theme.LocalChartPalette
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val tooltipDateFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault())
 
@@ -56,6 +59,7 @@ fun MoodBandTimelineChart(
     activeIndicators: List<OrthogonalIndicator> = emptyList(),
     indicatorRows: List<IndicatorTrackRow>? = null,
     showObserver: Boolean = true,
+    expandThreePeriod: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalChartPalette.current
@@ -91,7 +95,7 @@ fun MoodBandTimelineChart(
         if (points.isEmpty()) {
             "Mood trend chart with no entries."
         } else {
-            val moodCount = points.count { it.baselineMood != null }
+            val moodCount = points.count { it.hasPrimaryMood }
             val sleepCount = if (showSleepSubplot) points.count { it.sleepMinutes != null } else 0
             buildString {
                 append("Mood band chart spanning ${points.first().date} to ${points.last().date} with $moodCount logged mood day(s)")
@@ -143,13 +147,27 @@ fun MoodBandTimelineChart(
                     Spacer(modifier = Modifier.height(2.dp))
                     val moodText = buildString {
                         append("Mood: ")
-                        append(selected.baselineMood ?: "—")
-                        if (selected.transientHigh != null || selected.transientLow != null) {
-                            append(" (")
-                            append(selected.transientLow?.toString() ?: "—")
-                            append("–")
-                            append(selected.transientHigh?.toString() ?: "—")
-                            append(")")
+                        if (selected.moodMode == MoodLoggingMode.THREE_PERIOD) {
+                            append(
+                                MoodPeriodFormatting.formatThreePeriodSummary(
+                                    selected.morningMood,
+                                    selected.afternoonMood,
+                                    selected.eveningMood,
+                                ),
+                            )
+                            val count = listOfNotNull(selected.morningMood, selected.afternoonMood, selected.eveningMood).size
+                            if (count >= 2 && selected.dailyMoodMean != null) {
+                                append(" (Avg ${MoodPeriodFormatting.formatMeanCompact(selected.dailyMoodMean)})")
+                            }
+                        } else {
+                            append(selected.baselineMood ?: "—")
+                            if (selected.transientHigh != null || selected.transientLow != null) {
+                                append(" (")
+                                append(selected.transientLow?.toString() ?: "—")
+                                append("–")
+                                append(selected.transientHigh?.toString() ?: "—")
+                                append(")")
+                            }
                         }
                         if (showSleepSubplot) {
                             append("  •  Sleep: ")
@@ -218,18 +236,48 @@ fun MoodBandTimelineChart(
                         Spacer(modifier = Modifier.height(3.dp))
                         val obsText = buildString {
                             append("$obsLabel: ")
-                            append(selected.observerBaselineMood ?: "—")
-                            if (selected.observerTransientHigh != null || selected.observerTransientLow != null) {
-                                append(" (")
-                                append(selected.observerTransientLow?.toString() ?: "—")
-                                append("–")
-                                append(selected.observerTransientHigh?.toString() ?: "—")
-                                append(")")
+                            if (selected.observerMoodMode == MoodLoggingMode.THREE_PERIOD) {
+                                append(
+                                    MoodPeriodFormatting.formatThreePeriodSummary(
+                                        selected.observerMorningMood,
+                                        selected.observerAfternoonMood,
+                                        selected.observerEveningMood,
+                                    ),
+                                )
+                                val count = listOfNotNull(
+                                    selected.observerMorningMood,
+                                    selected.observerAfternoonMood,
+                                    selected.observerEveningMood,
+                                ).size
+                                if (count >= 2 && selected.observerDailyMoodMean != null) {
+                                    append(" (Avg ${MoodPeriodFormatting.formatMeanCompact(selected.observerDailyMoodMean)})")
+                                }
+                            } else {
+                                append(selected.observerBaselineMood ?: "—")
+                                if (selected.observerTransientHigh != null || selected.observerTransientLow != null) {
+                                    append(" (")
+                                    append(selected.observerTransientLow?.toString() ?: "—")
+                                    append("–")
+                                    append(selected.observerTransientHigh?.toString() ?: "—")
+                                    append(")")
+                                }
                             }
-                            if (selected.baselineMood != null && selected.observerBaselineMood != null) {
-                                val gap = abs(selected.baselineMood - selected.observerBaselineMood)
-                                if (gap >= 10) append("  •  Gap: $gap pts")
-                            } else if (selected.baselineMood == null) {
+                            val diff = MoodPeriodFormatting.computeSelfMinusObserverDiff(
+                                selfMode = selected.moodMode,
+                                selfBaseline = selected.baselineMood,
+                                selfMorning = selected.morningMood,
+                                selfAfternoon = selected.afternoonMood,
+                                selfEvening = selected.eveningMood,
+                                obsMode = selected.observerMoodMode,
+                                obsBaseline = selected.observerBaselineMood,
+                                obsMorning = selected.observerMorningMood,
+                                obsAfternoon = selected.observerAfternoonMood,
+                                obsEvening = selected.observerEveningMood,
+                            )
+                            if (diff != null) {
+                                val gap = abs(diff)
+                                if (gap >= 10.0) append("  •  Gap: ${gap.roundToInt()} pts")
+                            } else if (!selected.hasPrimaryMood) {
                                 append("  •  Observer only")
                             }
                         }
@@ -301,6 +349,7 @@ fun MoodBandTimelineChart(
                 selectedIndex = selectedIndex,
                 showDateLabels = !showSleepSubplot && downwardRows.isEmpty(),
                 showObserver = showObserver,
+                expandThreePeriod = expandThreePeriod,
                 leftPadDp = leftPadDp,
             )
         }

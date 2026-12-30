@@ -1,5 +1,6 @@
 package ca.bralten.moodband.data.exchange
 
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.ObserverLog
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import java.io.ByteArrayInputStream
@@ -35,6 +36,10 @@ data class SingleDayObsPayloadV1(
     val indicators: Map<String, Int> = emptyMap(),
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
+    val moodMode: String = MoodLoggingMode.FULL_DAY.name,
+    val morningMood: Int? = null,
+    val afternoonMood: Int? = null,
+    val eveningMood: Int? = null,
 )
 
 sealed interface SingleDayObsParseResult {
@@ -44,12 +49,13 @@ sealed interface SingleDayObsParseResult {
 
 /**
  * Pure-JVM codec for single-day Observer -> Primary quick-override links:
- * `moodband://obs?v=1&d=<YYYYMMDD>&p=<base64url_payload>`
+ * `moodband://obs?v=2&d=<YYYYMMDD>&p=<base64url_payload>`
+ * Reads both v1 (legacy FULL_DAY) and v2 payloads; always emits v2.
  */
 object SingleDayObsCodec {
     const val SCHEME = "moodband"
     const val HOST_OBS = "obs"
-    const val CURRENT_VERSION = 1
+    const val CURRENT_VERSION = 2
 
     private const val MAX_DECOMPRESSED_BYTES = 256 * 1024 // 256 KB safety cap
     private val compactDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd", Locale.US)
@@ -74,6 +80,7 @@ object SingleDayObsCodec {
                 mergedIndicators[rawId] = sev
             }
         }
+        val isThreePeriod = log.moodMode == MoodLoggingMode.THREE_PERIOD
         val payload = SingleDayObsPayloadV1(
             schemaVersion = CURRENT_VERSION,
             appVersionCode = appVersionCode.coerceAtLeast(1),
@@ -81,13 +88,17 @@ object SingleDayObsCodec {
             observerId = log.observerId,
             observerLabel = log.observerLabel.trim(),
             logDate = log.date.toString(),
-            baselineMood = log.baselineMood,
-            transientHigh = log.transientHigh,
-            transientLow = log.transientLow,
+            baselineMood = if (isThreePeriod) null else log.baselineMood,
+            transientHigh = if (isThreePeriod) null else log.transientHigh,
+            transientLow = if (isThreePeriod) null else log.transientLow,
             note = log.note,
             indicators = mergedIndicators,
             createdAtEpochMillis = log.createdAtEpochMillis,
             updatedAtEpochMillis = log.updatedAtEpochMillis,
+            moodMode = log.moodMode.name,
+            morningMood = if (isThreePeriod) log.morningMood else null,
+            afternoonMood = if (isThreePeriod) log.afternoonMood else null,
+            eveningMood = if (isThreePeriod) log.eveningMood else null,
         )
         val rawJsonBytes = json.encodeToString(SingleDayObsPayloadV1.serializer(), payload)
             .toByteArray(Charsets.UTF_8)
@@ -172,10 +183,15 @@ object SingleDayObsCodec {
         }
 
         val migrated = migrateToLatest(rootObject, payloadSchemaVersion)
-        val payload = try {
+        val rawPayloadObj = try {
             json.decodeFromJsonElement<SingleDayObsPayloadV1>(migrated)
         } catch (t: Throwable) {
             return SingleDayObsParseResult.Error("Invalid observer payload: ${t.message ?: "schema mismatch"}")
+        }
+        val payload = rawPayloadObj.copy(schemaVersion = payloadSchemaVersion)
+
+        if (!MoodLoggingMode.isValidKey(payload.moodMode)) {
+            return SingleDayObsParseResult.Error("Observer link has an unsupported moodMode '${payload.moodMode}'.")
         }
 
         if (payload.subjectId.isBlank()) {
@@ -221,6 +237,10 @@ object SingleDayObsCodec {
                     indicators = payload.indicators,
                     createdAtEpochMillis = payload.createdAtEpochMillis,
                     updatedAtEpochMillis = payload.updatedAtEpochMillis,
+                    moodMode = payload.moodMode,
+                    morningMood = payload.morningMood,
+                    afternoonMood = payload.afternoonMood,
+                    eveningMood = payload.eveningMood,
                 ),
             ),
         )

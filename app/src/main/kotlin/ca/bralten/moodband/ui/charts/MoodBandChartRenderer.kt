@@ -26,8 +26,10 @@ import ca.bralten.moodband.domain.model.ChartDayPoint
 import ca.bralten.moodband.domain.model.IndicatorPolarity
 import ca.bralten.moodband.domain.model.IndicatorRowMode
 import ca.bralten.moodband.domain.model.IndicatorTrackRow
+import ca.bralten.moodband.domain.model.MoodLoggingMode
 import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.mood.FieveDunnerScale
+import ca.bralten.moodband.domain.mood.MoodPeriodFormatting
 import ca.bralten.moodband.ui.theme.ChartPalette
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -93,6 +95,7 @@ fun DrawScope.drawMoodBandChart(
     selectedIndex: Int? = null,
     showDateLabels: Boolean = true,
     showObserver: Boolean = true,
+    expandThreePeriod: Boolean = false,
     leftPadDp: Float = DEFAULT_CHART_LEFT_PAD_DP,
 ) {
     if (palette.background != Color.Transparent) {
@@ -110,10 +113,12 @@ fun DrawScope.drawMoodBandChart(
         bottom = size.height - bottomPad,
     )
 
-    fun yForScore(score: Int): Float {
-        val ratio = score.coerceIn(0, 100) / 100f
+    fun yForScoreFloat(score: Float): Float {
+        val ratio = score.coerceIn(0f, 100f) / 100f
         return metrics.bottom - ratio * metrics.height
     }
+
+    fun yForScore(score: Int): Float = yForScoreFloat(score.toFloat())
 
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = palette.axisText.toArgb()
@@ -169,6 +174,42 @@ fun DrawScope.drawMoodBandChart(
 
     val normalizedXs = computeNormalizedXPositions(points.map { it.date })
     val minSlotWidth = minNormalizedStep(normalizedXs) * metrics.width
+    val daySubOffset = if (points.size <= 1) {
+        28f * density
+    } else {
+        (minSlotWidth * 0.24f).coerceIn(2.5f * density, 14f * density)
+    }
+
+    fun xForPeriodSlot(xCenter: Float, slotIndex: Int): Float {
+        val delta = when (slotIndex) {
+            0 -> -daySubOffset
+            2 -> daySubOffset
+            else -> 0f
+        }
+        return (xCenter + delta).coerceIn(metrics.left, metrics.right)
+    }
+
+    fun buildPlottedPointsForDay(
+        xCenter: Float,
+        mode: MoodLoggingMode,
+        mean: Double?,
+        morning: Int?,
+        afternoon: Int?,
+        evening: Int?,
+    ): List<Triple<Int, Float, Float>> {
+        if (expandThreePeriod && mode == MoodLoggingMode.THREE_PERIOD) {
+            return buildList {
+                morning?.let { add(Triple(0, xForPeriodSlot(xCenter, 0), yForScore(it))) }
+                afternoon?.let { add(Triple(1, xForPeriodSlot(xCenter, 1), yForScore(it))) }
+                evening?.let { add(Triple(2, xForPeriodSlot(xCenter, 2), yForScore(it))) }
+            }
+        }
+        return if (mean != null) {
+            listOf(Triple(1, xCenter, yForScoreFloat(mean.toFloat())))
+        } else {
+            emptyList()
+        }
+    }
 
     // Selection highlight band
     if (selectedIndex != null && selectedIndex in points.indices) {
@@ -181,21 +222,31 @@ fun DrawScope.drawMoodBandChart(
         )
     }
 
-    // Baseline curve connecting logged mood days (dashed across multi-day calendar gaps)
-    val loggedIndices = points.indices.filter { points[it].baselineMood != null }
+    // Primary trend segments (intra-day for expanded THREE_PERIOD, inter-day last->first; dashed across gaps)
+    val loggedIndices = points.indices.filter { points[it].hasPrimaryMood }
+    val plottedPrimaryByIdx = loggedIndices.associateWith { idx ->
+        val pt = points[idx]
+        buildPlottedPointsForDay(
+            xCenter = xForNormalized(normalizedXs[idx], metrics),
+            mode = pt.moodMode,
+            mean = pt.dailyMoodMean,
+            morning = pt.morningMood,
+            afternoon = pt.afternoonMood,
+            evening = pt.eveningMood,
+        )
+    }
+
     if (loggedIndices.size >= 2) {
         for (i in 0 until loggedIndices.lastIndex) {
             val idxA = loggedIndices[i]
             val idxB = loggedIndices[i + 1]
-            val xA = xForNormalized(normalizedXs[idxA], metrics)
-            val yA = yForScore(points[idxA].baselineMood!!)
-            val xB = xForNormalized(normalizedXs[idxB], metrics)
-            val yB = yForScore(points[idxB].baselineMood!!)
+            val lastA = plottedPrimaryByIdx[idxA]?.lastOrNull() ?: continue
+            val firstB = plottedPrimaryByIdx[idxB]?.firstOrNull() ?: continue
             val hasGap = ChronoUnit.DAYS.between(points[idxA].date, points[idxB].date) > 1L
             drawLine(
                 color = if (hasGap) palette.baselineLine.copy(alpha = 0.5f) else palette.baselineLine,
-                start = Offset(xA, yA),
-                end = Offset(xB, yB),
+                start = Offset(lastA.second, lastA.third),
+                end = Offset(firstB.second, firstB.third),
                 strokeWidth = 2.2f * density,
                 cap = StrokeCap.Round,
                 pathEffect = if (hasGap) PathEffect.dashPathEffect(floatArrayOf(6f * density, 5f * density)) else null,
@@ -203,96 +254,198 @@ fun DrawScope.drawMoodBandChart(
         }
     }
 
-    // Transient whiskers ("mood bands") + baseline dots
+    // Whiskers + dots for Primary
     val capHalfWidth = (5.5f * density).coerceAtMost(max(minSlotWidth * 0.35f, 2f * density))
+    val centerFill = if (palette.background == Color.Transparent) Color.White else palette.background
     for (idx in loggedIndices) {
         val pt = points[idx]
-        val base = pt.baselineMood ?: continue
         val x = xForNormalized(normalizedXs[idx], metrics)
-        val yBase = yForScore(base)
-
-        if (pt.transientHigh != null) {
-            val yHigh = yForScore(pt.transientHigh)
-            drawLine(
-                color = palette.whiskerHigh,
-                start = Offset(x, yBase),
-                end = Offset(x, yHigh),
-                strokeWidth = 2.2f * density,
-                cap = StrokeCap.Round,
-            )
-            drawLine(
-                color = palette.whiskerHigh,
-                start = Offset(x - capHalfWidth, yHigh),
-                end = Offset(x + capHalfWidth, yHigh),
-                strokeWidth = 2.2f * density,
-                cap = StrokeCap.Round,
-            )
-        }
-
-        if (pt.transientLow != null) {
-            val yLow = yForScore(pt.transientLow)
-            drawLine(
-                color = palette.whiskerLow,
-                start = Offset(x, yBase),
-                end = Offset(x, yLow),
-                strokeWidth = 2.2f * density,
-                cap = StrokeCap.Round,
-            )
-            drawLine(
-                color = palette.whiskerLow,
-                start = Offset(x - capHalfWidth, yLow),
-                end = Offset(x + capHalfWidth, yLow),
-                strokeWidth = 2.2f * density,
-                cap = StrokeCap.Round,
-            )
-        }
-
+        val dayPoints = plottedPrimaryByIdx[idx].orEmpty()
+        val isExpandedThreePeriod = expandThreePeriod && pt.moodMode == MoodLoggingMode.THREE_PERIOD
         val isSelected = idx == selectedIndex
-        val dotRadius = if (isSelected) 5.5f * density else 3.8f * density
-        drawCircle(
-            color = palette.baselineDot,
-            radius = dotRadius,
-            center = Offset(x, yBase),
-        )
-        drawCircle(
-            color = if (palette.background == Color.Transparent) Color.White else palette.background,
-            radius = dotRadius * 0.45f,
-            center = Offset(x, yBase),
-        )
+
+        if (isExpandedThreePeriod) {
+            // Connect intra-day period dots
+            if (dayPoints.size >= 2) {
+                for (j in 0 until dayPoints.lastIndex) {
+                    drawLine(
+                        color = palette.baselineLine,
+                        start = Offset(dayPoints[j].second, dayPoints[j].third),
+                        end = Offset(dayPoints[j + 1].second, dayPoints[j + 1].third),
+                        strokeWidth = 1.8f * density,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+            val dotRadius = if (isSelected) 4.6f * density else 3.1f * density
+            for ((_, px, py) in dayPoints) {
+                drawCircle(
+                    color = palette.baselineDot,
+                    radius = dotRadius,
+                    center = Offset(px, py),
+                )
+                drawCircle(
+                    color = centerFill,
+                    radius = dotRadius * 0.42f,
+                    center = Offset(px, py),
+                )
+            }
+        } else {
+            val meanVal = pt.dailyMoodMean ?: continue
+            val yMean = yForScoreFloat(meanVal.toFloat())
+            val maxVal = pt.dailyMoodMax
+            val minVal = pt.dailyMoodMin
+
+            if (maxVal != null && maxVal > meanVal) {
+                val yHigh = yForScore(maxVal)
+                drawLine(
+                    color = palette.whiskerHigh,
+                    start = Offset(x, yMean),
+                    end = Offset(x, yHigh),
+                    strokeWidth = 2.2f * density,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = palette.whiskerHigh,
+                    start = Offset(x - capHalfWidth, yHigh),
+                    end = Offset(x + capHalfWidth, yHigh),
+                    strokeWidth = 2.2f * density,
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            if (minVal != null && minVal < meanVal) {
+                val yLow = yForScore(minVal)
+                drawLine(
+                    color = palette.whiskerLow,
+                    start = Offset(x, yMean),
+                    end = Offset(x, yLow),
+                    strokeWidth = 2.2f * density,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = palette.whiskerLow,
+                    start = Offset(x - capHalfWidth, yLow),
+                    end = Offset(x + capHalfWidth, yLow),
+                    strokeWidth = 2.2f * density,
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            val dotRadius = if (isSelected) 5.5f * density else 3.8f * density
+            drawCircle(
+                color = palette.baselineDot,
+                radius = dotRadius,
+                center = Offset(x, yMean),
+            )
+            drawCircle(
+                color = centerFill,
+                radius = dotRadius * 0.45f,
+                center = Offset(x, yMean),
+            )
+        }
     }
 
     // Observer overlay: gap connectors (>=10 pts), faint dashed trend line, offset dashed whiskers, hollow rings
     if (showObserver) {
-        val observerIndices = points.indices.filter { points[it].observerBaselineMood != null }
+        val observerIndices = points.indices.filter { points[it].observerDailyMoodMean != null }
         if (observerIndices.isNotEmpty()) {
+            val plottedObsByIdx = observerIndices.associateWith { idx ->
+                val pt = points[idx]
+                buildPlottedPointsForDay(
+                    xCenter = xForNormalized(normalizedXs[idx], metrics),
+                    mode = pt.observerMoodMode,
+                    mean = pt.observerDailyMoodMean,
+                    morning = pt.observerMorningMood,
+                    afternoon = pt.observerAfternoonMood,
+                    evening = pt.observerEveningMood,
+                )
+            }
+
             // Vertical gap connectors where Self and Observer diverge by >= 10
             val gapDash = PathEffect.dashPathEffect(floatArrayOf(3f * density, 2.5f * density))
             for (idx in observerIndices) {
                 val pt = points[idx]
-                val selfBase = pt.baselineMood ?: continue
-                val obsBase = pt.observerBaselineMood ?: continue
-                if (abs(selfBase - obsBase) >= 10) {
-                    val x = xForNormalized(normalizedXs[idx], metrics)
-                    drawLine(
-                        color = palette.observerGapConnector,
-                        start = Offset(x, yForScore(selfBase)),
-                        end = Offset(x, yForScore(obsBase)),
-                        strokeWidth = 1.4f * density,
-                        pathEffect = gapDash,
+                if (!pt.hasPrimaryMood) continue
+                val xCenter = xForNormalized(normalizedXs[idx], metrics)
+                val bothExpandedThreePeriod = expandThreePeriod &&
+                    pt.moodMode == MoodLoggingMode.THREE_PERIOD &&
+                    pt.observerMoodMode == MoodLoggingMode.THREE_PERIOD
+
+                if (bothExpandedThreePeriod) {
+                    val matched = listOf(
+                        Triple(0, pt.morningMood, pt.observerMorningMood),
+                        Triple(1, pt.afternoonMood, pt.observerAfternoonMood),
+                        Triple(2, pt.eveningMood, pt.observerEveningMood),
                     )
+                    var drewAnyPeriodGap = false
+                    for ((slotIdx, selfScore, obsScore) in matched) {
+                        if (selfScore != null && obsScore != null) {
+                            drewAnyPeriodGap = true
+                            if (abs(selfScore - obsScore) >= 10) {
+                                val sx = xForPeriodSlot(xCenter, slotIdx)
+                                drawLine(
+                                    color = palette.observerGapConnector,
+                                    start = Offset(sx, yForScore(selfScore)),
+                                    end = Offset(sx, yForScore(obsScore)),
+                                    strokeWidth = 1.4f * density,
+                                    pathEffect = gapDash,
+                                )
+                            }
+                        }
+                    }
+                    if (!drewAnyPeriodGap) {
+                        val selfMean = pt.dailyMoodMean
+                        val obsMean = pt.observerDailyMoodMean
+                        if (selfMean != null && obsMean != null && abs(selfMean - obsMean) >= 10.0) {
+                            drawLine(
+                                color = palette.observerGapConnector,
+                                start = Offset(xCenter, yForScoreFloat(selfMean.toFloat())),
+                                end = Offset(xCenter, yForScoreFloat(obsMean.toFloat())),
+                                strokeWidth = 1.4f * density,
+                                pathEffect = gapDash,
+                            )
+                        }
+                    }
+                } else {
+                    val selfMean = pt.dailyMoodMean ?: continue
+                    val obsMean = pt.observerDailyMoodMean ?: continue
+                    val diff = MoodPeriodFormatting.computeSelfMinusObserverDiff(
+                        selfMode = pt.moodMode,
+                        selfBaseline = pt.baselineMood,
+                        selfMorning = pt.morningMood,
+                        selfAfternoon = pt.afternoonMood,
+                        selfEvening = pt.eveningMood,
+                        obsMode = pt.observerMoodMode,
+                        obsBaseline = pt.observerBaselineMood,
+                        obsMorning = pt.observerMorningMood,
+                        obsAfternoon = pt.observerAfternoonMood,
+                        obsEvening = pt.observerEveningMood,
+                    ) ?: continue
+                    if (abs(diff) >= 10.0) {
+                        drawLine(
+                            color = palette.observerGapConnector,
+                            start = Offset(xCenter, yForScoreFloat(selfMean.toFloat())),
+                            end = Offset(xCenter, yForScoreFloat(obsMean.toFloat())),
+                            strokeWidth = 1.4f * density,
+                            pathEffect = gapDash,
+                        )
+                    }
                 }
             }
 
-            // Faint dashed Observer trend line
+            // Faint dashed Observer trend line (inter-day last -> first)
+            val trendDash = PathEffect.dashPathEffect(floatArrayOf(5f * density, 4f * density))
             if (observerIndices.size >= 2) {
-                val trendDash = PathEffect.dashPathEffect(floatArrayOf(5f * density, 4f * density))
                 for (i in 0 until observerIndices.lastIndex) {
                     val idxA = observerIndices[i]
                     val idxB = observerIndices[i + 1]
+                    val lastA = plottedObsByIdx[idxA]?.lastOrNull() ?: continue
+                    val firstB = plottedObsByIdx[idxB]?.firstOrNull() ?: continue
                     drawLine(
                         color = palette.observerLine,
-                        start = Offset(xForNormalized(normalizedXs[idxA], metrics), yForScore(points[idxA].observerBaselineMood!!)),
-                        end = Offset(xForNormalized(normalizedXs[idxB], metrics), yForScore(points[idxB].observerBaselineMood!!)),
+                        start = Offset(lastA.second, lastA.third),
+                        end = Offset(firstB.second, firstB.third),
                         strokeWidth = 1.5f * density,
                         cap = StrokeCap.Round,
                         pathEffect = trendDash,
@@ -302,68 +455,101 @@ fun DrawScope.drawMoodBandChart(
 
             val obsWhiskerDash = PathEffect.dashPathEffect(floatArrayOf(3.5f * density, 2.5f * density))
             val obsCapHalf = (4f * density).coerceAtMost(max(minSlotWidth * 0.25f, 1.5f * density))
-            val ringCenterFill = if (palette.background == Color.Transparent) Color.White else palette.background
             for (idx in observerIndices) {
                 val pt = points[idx]
-                val obsBase = pt.observerBaselineMood ?: continue
                 val xCenter = xForNormalized(normalizedXs[idx], metrics)
-                val xWhisker = if (pt.baselineMood != null) {
-                    (xCenter + 3.5f * density).coerceAtMost(metrics.right)
-                } else {
-                    xCenter
-                }
-                val yObs = yForScore(obsBase)
-
-                if (pt.observerTransientHigh != null) {
-                    val yHigh = yForScore(pt.observerTransientHigh)
-                    drawLine(
-                        color = palette.observerAccent,
-                        start = Offset(xWhisker, yObs),
-                        end = Offset(xWhisker, yHigh),
-                        strokeWidth = 1.6f * density,
-                        cap = StrokeCap.Round,
-                        pathEffect = obsWhiskerDash,
-                    )
-                    drawLine(
-                        color = palette.observerAccent,
-                        start = Offset(xWhisker - obsCapHalf, yHigh),
-                        end = Offset(xWhisker + obsCapHalf, yHigh),
-                        strokeWidth = 1.6f * density,
-                        cap = StrokeCap.Round,
-                    )
-                }
-                if (pt.observerTransientLow != null) {
-                    val yLow = yForScore(pt.observerTransientLow)
-                    drawLine(
-                        color = palette.observerAccent,
-                        start = Offset(xWhisker, yObs),
-                        end = Offset(xWhisker, yLow),
-                        strokeWidth = 1.6f * density,
-                        cap = StrokeCap.Round,
-                        pathEffect = obsWhiskerDash,
-                    )
-                    drawLine(
-                        color = palette.observerAccent,
-                        start = Offset(xWhisker - obsCapHalf, yLow),
-                        end = Offset(xWhisker + obsCapHalf, yLow),
-                        strokeWidth = 1.6f * density,
-                        cap = StrokeCap.Round,
-                    )
-                }
-
+                val obsDayPoints = plottedObsByIdx[idx].orEmpty()
+                val isExpandedObs = expandThreePeriod && pt.observerMoodMode == MoodLoggingMode.THREE_PERIOD
                 val isSelected = idx == selectedIndex
-                val ringRadius = if (isSelected) 5.4f * density else 3.8f * density
-                drawCircle(
-                    color = ringCenterFill,
-                    radius = ringRadius,
-                    center = Offset(xCenter, yObs),
-                )
-                drawCircle(
-                    color = palette.observerAccent,
-                    radius = ringRadius,
-                    center = Offset(xCenter, yObs),
-                    style = Stroke(width = 2.0f * density),
-                )
+
+                if (isExpandedObs) {
+                    if (obsDayPoints.size >= 2) {
+                        for (j in 0 until obsDayPoints.lastIndex) {
+                            drawLine(
+                                color = palette.observerLine,
+                                start = Offset(obsDayPoints[j].second, obsDayPoints[j].third),
+                                end = Offset(obsDayPoints[j + 1].second, obsDayPoints[j + 1].third),
+                                strokeWidth = 1.4f * density,
+                                cap = StrokeCap.Round,
+                                pathEffect = trendDash,
+                            )
+                        }
+                    }
+                    val ringRadius = if (isSelected) 4.6f * density else 3.1f * density
+                    for ((_, ox, oy) in obsDayPoints) {
+                        drawCircle(
+                            color = centerFill,
+                            radius = ringRadius,
+                            center = Offset(ox, oy),
+                        )
+                        drawCircle(
+                            color = palette.observerAccent,
+                            radius = ringRadius,
+                            center = Offset(ox, oy),
+                            style = Stroke(width = 1.8f * density),
+                        )
+                    }
+                } else {
+                    val obsMean = pt.observerDailyMoodMean ?: continue
+                    val xWhisker = if (pt.hasPrimaryMood) {
+                        (xCenter + 3.5f * density).coerceAtMost(metrics.right)
+                    } else {
+                        xCenter
+                    }
+                    val yObs = yForScoreFloat(obsMean.toFloat())
+                    val obsMax = pt.observerDailyMoodMax
+                    val obsMin = pt.observerDailyMoodMin
+
+                    if (obsMax != null && obsMax > obsMean) {
+                        val yHigh = yForScore(obsMax)
+                        drawLine(
+                            color = palette.observerAccent,
+                            start = Offset(xWhisker, yObs),
+                            end = Offset(xWhisker, yHigh),
+                            strokeWidth = 1.6f * density,
+                            cap = StrokeCap.Round,
+                            pathEffect = obsWhiskerDash,
+                        )
+                        drawLine(
+                            color = palette.observerAccent,
+                            start = Offset(xWhisker - obsCapHalf, yHigh),
+                            end = Offset(xWhisker + obsCapHalf, yHigh),
+                            strokeWidth = 1.6f * density,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                    if (obsMin != null && obsMin < obsMean) {
+                        val yLow = yForScore(obsMin)
+                        drawLine(
+                            color = palette.observerAccent,
+                            start = Offset(xWhisker, yObs),
+                            end = Offset(xWhisker, yLow),
+                            strokeWidth = 1.6f * density,
+                            cap = StrokeCap.Round,
+                            pathEffect = obsWhiskerDash,
+                        )
+                        drawLine(
+                            color = palette.observerAccent,
+                            start = Offset(xWhisker - obsCapHalf, yLow),
+                            end = Offset(xWhisker + obsCapHalf, yLow),
+                            strokeWidth = 1.6f * density,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+
+                    val ringRadius = if (isSelected) 5.4f * density else 3.8f * density
+                    drawCircle(
+                        color = centerFill,
+                        radius = ringRadius,
+                        center = Offset(xCenter, yObs),
+                    )
+                    drawCircle(
+                        color = palette.observerAccent,
+                        radius = ringRadius,
+                        center = Offset(xCenter, yObs),
+                        style = Stroke(width = 2.0f * density),
+                    )
+                }
             }
         }
     }
@@ -903,6 +1089,7 @@ fun renderMoodbandChartsBitmap(
     indicators: List<OrthogonalIndicator> = emptyList(),
     indicatorRows: List<IndicatorTrackRow>? = null,
     showObserver: Boolean = true,
+    expandThreePeriod: Boolean = false,
     palette: ChartPalette = ChartPalette.print(),
 ): Bitmap {
     val safeWidth = widthPx.coerceAtLeast(1)
@@ -1013,6 +1200,7 @@ fun renderMoodbandChartsBitmap(
                 selectedIndex = null,
                 showDateLabels = !includeSleep && downwardRows.isEmpty(),
                 showObserver = showObserver,
+                expandThreePeriod = expandThreePeriod,
                 leftPadDp = leftPadDp,
             )
         }

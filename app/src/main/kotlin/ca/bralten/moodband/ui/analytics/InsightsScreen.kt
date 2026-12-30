@@ -274,6 +274,8 @@ fun InsightsScreen(
                         activeIndicators = state.enabledIndicators,
                         indicatorRows = state.indicatorRows,
                         showObserver = state.showObserverOverlay && state.hasAnyObserverData,
+                        expandThreePeriod = state.selectedWindow == AnalyticsWindow.DAYS_7 ||
+                            state.selectedWindow == AnalyticsWindow.DAYS_30,
                     )
                 }
             }
