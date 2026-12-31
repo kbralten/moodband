@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
@@ -49,6 +50,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -89,6 +91,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import ca.bralten.moodband.R
+import ca.bralten.moodband.data.exchange.CompanionSyncReminderEvaluator
+import ca.bralten.moodband.data.exchange.CompanionSyncReminderState
 import ca.bralten.moodband.data.health.HealthConnectAvailability
 import ca.bralten.moodband.data.health.HealthConnectSleepRepository
 import ca.bralten.moodband.data.health.HealthConnectSleepSource
@@ -97,6 +101,7 @@ import ca.bralten.moodband.data.health.SleepRawRecordsResult
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MedicationRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
+import ca.bralten.moodband.data.repository.ObserverLogRepository
 import ca.bralten.moodband.domain.model.AppModality
 import ca.bralten.moodband.domain.model.ManualSleepReminderMode
 import ca.bralten.moodband.domain.model.MoodLoggingMode
@@ -111,8 +116,12 @@ import ca.bralten.moodband.notifications.ReminderScheduler
 import ca.bralten.moodband.ui.common.formatLocalTime
 import ca.bralten.moodband.ui.exchange.PasteObserverLinkDialog
 import ca.bralten.moodband.ui.exchange.QrCodeHelper
+import ca.bralten.moodband.ui.exchange.RequestCompanionSyncDialog
 import ca.bralten.moodband.ui.exchange.SeedConfigShareDialog
+import java.time.Clock
+import java.time.LocalDate
 import java.time.LocalTime
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -120,6 +129,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -132,6 +145,7 @@ data class SettingsUiState(
     val isLoadingSleepSources: Boolean = false,
     val isResyncingSleep: Boolean = false,
     val isExportingDebugSleep: Boolean = false,
+    val companionSyncState: CompanionSyncReminderState = CompanionSyncReminderState(),
 )
 
 private data class HealthConnectUiSlice(
@@ -141,8 +155,10 @@ private data class HealthConnectUiSlice(
     val isLoadingSources: Boolean = false,
     val isResyncingSleep: Boolean = false,
     val isExportingDebugSleep: Boolean = false,
+    val companionSyncState: CompanionSyncReminderState = CompanionSyncReminderState(),
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModel(
     private val preferencesRepository: UserPreferencesRepository,
     medicationRepository: MedicationRepository,
@@ -150,6 +166,8 @@ class SettingsViewModel(
     private val healthConnectRepository: HealthConnectSleepRepository,
     private val healthConnectSleepDebugExporter: HealthConnectSleepDebugExporter,
     private val reminderScheduler: ReminderScheduler,
+    private val observerLogRepository: ObserverLogRepository? = null,
+    private val clock: Clock = Clock.systemDefaultZone(),
 ) : ViewModel() {
 
     private val hcState = MutableStateFlow(
@@ -159,6 +177,17 @@ class SettingsViewModel(
         ),
     )
 
+    private val companionStatusesFlow = preferencesRepository.preferences
+        .map { it.localSubjectId }
+        .distinctUntilChanged()
+        .flatMapLatest { subjectId ->
+            if (observerLogRepository == null || subjectId.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                observerLogRepository.observeCompanionSyncStatuses(subjectId)
+            }
+        }
+
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
@@ -166,7 +195,15 @@ class SettingsViewModel(
         preferencesRepository.preferences,
         medicationRepository.observeActiveMedications(),
         hcState,
-    ) { prefs, meds, hc ->
+        companionStatusesFlow,
+    ) { prefs, meds, hc, companionStatuses ->
+        val syncState = CompanionSyncReminderEvaluator.evaluate(
+            statuses = companionStatuses,
+            thresholdDays = prefs.companionSyncReminderDays,
+            today = LocalDate.now(clock),
+            reminderEnabledAtEpochMillis = prefs.companionSyncReminderEnabledAtEpochMillis,
+            nowEpochMillis = clock.millis(),
+        )
         SettingsUiState(
             preferences = prefs,
             activeMedicationCount = meds.size,
@@ -176,6 +213,7 @@ class SettingsViewModel(
             isLoadingSleepSources = hc.isLoadingSources,
             isResyncingSleep = hc.isResyncingSleep,
             isExportingDebugSleep = hc.isExportingDebugSleep,
+            companionSyncState = syncState,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
@@ -401,6 +439,19 @@ class SettingsViewModel(
         }
     }
 
+    fun setCompanionSyncReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setCompanionSyncReminderEnabled(enabled, clock.millis())
+            reminderScheduler.syncSchedules(preferencesRepository.getCurrent())
+        }
+    }
+
+    fun setCompanionSyncReminderDays(days: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setCompanionSyncReminderDays(days)
+        }
+    }
+
     fun switchToStandaloneObserverMode() {
         viewModelScope.launch {
             preferencesRepository.setAppModality(AppModality.STANDALONE_OBSERVER, markChoiceCompleted = true)
@@ -415,6 +466,8 @@ class SettingsViewModel(
         private val healthConnectRepository: HealthConnectSleepRepository,
         private val healthConnectSleepDebugExporter: HealthConnectSleepDebugExporter,
         private val reminderScheduler: ReminderScheduler,
+        private val observerLogRepository: ObserverLogRepository? = null,
+        private val clock: Clock = Clock.systemDefaultZone(),
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -425,6 +478,8 @@ class SettingsViewModel(
                 healthConnectRepository = healthConnectRepository,
                 healthConnectSleepDebugExporter = healthConnectSleepDebugExporter,
                 reminderScheduler = reminderScheduler,
+                observerLogRepository = observerLogRepository,
+                clock = clock,
             ) as T
         }
     }
@@ -439,6 +494,7 @@ private enum class ActiveTimePickerTarget {
 private enum class PendingNotificationAction {
     MOOD_REMINDER,
     MORNING_SLEEP_REMINDER,
+    COMPANION_SYNC_REMINDER,
 }
 
 @Composable
@@ -469,6 +525,8 @@ fun SettingsScreen(
     var showSwitchToObserverDialog by rememberSaveable { mutableStateOf(false) }
     var showSingleDayIntakeChooser by rememberSaveable { mutableStateOf(false) }
     var showPasteObsLinkDialog by rememberSaveable { mutableStateOf(false) }
+    var showSyncReminderDaysDialog by rememberSaveable { mutableStateOf(false) }
+    var showRequestSyncDialog by rememberSaveable { mutableStateOf(false) }
 
     val importFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -508,6 +566,8 @@ fun SettingsScreen(
                 PendingNotificationAction.MOOD_REMINDER -> viewModel.setMoodReminderEnabled(true)
                 PendingNotificationAction.MORNING_SLEEP_REMINDER ->
                     viewModel.setManualSleepReminderMode(ManualSleepReminderMode.MORNING_REMINDER)
+                PendingNotificationAction.COMPANION_SYNC_REMINDER ->
+                    viewModel.setCompanionSyncReminderEnabled(true)
                 null -> Unit
             }
         } else {
@@ -1253,6 +1313,99 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                        ) {
+                            Icon(Icons.Outlined.Sync, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.settings_sync_reminder_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    stringResource(R.string.settings_sync_reminder_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = prefs.companionSyncReminderEnabled,
+                                onCheckedChange = { enable ->
+                                    if (enable) {
+                                        requestNotificationAction(PendingNotificationAction.COMPANION_SYNC_REMINDER) {
+                                            viewModel.setCompanionSyncReminderEnabled(true)
+                                        }
+                                    } else {
+                                        viewModel.setCompanionSyncReminderEnabled(false)
+                                    }
+                                },
+                            )
+                        }
+                        if (prefs.companionSyncReminderEnabled) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showSyncReminderDaysDialog = true }
+                                    .padding(start = 36.dp, top = 4.dp, bottom = 10.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.settings_sync_reminder_after_label),
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.settings_sync_reminder_days_value,
+                                        prefs.companionSyncReminderDays,
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        HorizontalDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showRequestSyncDialog = true }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Outlined.Sync, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.settings_request_sync_link_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    text = if (state.companionSyncState.hasStaleCompanions) {
+                                        stringResource(
+                                            R.string.settings_request_sync_link_overdue,
+                                            state.companionSyncState.staleCompanions.size,
+                                            prefs.companionSyncReminderDays,
+                                        )
+                                    } else {
+                                        stringResource(R.string.settings_request_sync_link_desc)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (state.companionSyncState.hasStaleCompanions) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                        HorizontalDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
                                 .clickable { showSwitchToObserverDialog = true }
                                 .padding(vertical = 10.dp),
                         ) {
@@ -1531,6 +1684,67 @@ fun SettingsScreen(
                 showPasteObsLinkDialog = false
                 onHandleObserverUri(link)
             },
+        )
+    }
+
+    if (showSyncReminderDaysDialog) {
+        var daysDraft by rememberSaveable(prefs.companionSyncReminderDays) {
+            mutableStateOf(prefs.companionSyncReminderDays.toString())
+        }
+        val parsedDays = daysDraft.toIntOrNull()?.takeIf { it in 1..90 }
+        AlertDialog(
+            onDismissRequest = { showSyncReminderDaysDialog = false },
+            title = { Text(stringResource(R.string.settings_sync_reminder_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_sync_reminder_dialog_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (preset in listOf(7, 14, 21, 30)) {
+                            FilterChip(
+                                selected = parsedDays == preset,
+                                onClick = { daysDraft = preset.toString() },
+                                label = { Text("${preset}d") },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = daysDraft,
+                        onValueChange = { input -> daysDraft = input.filter(Char::isDigit).take(2) },
+                        label = { Text(stringResource(R.string.settings_sync_reminder_days_input_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = parsedDays != null,
+                    onClick = {
+                        parsedDays?.let { viewModel.setCompanionSyncReminderDays(it) }
+                        showSyncReminderDaysDialog = false
+                    },
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSyncReminderDaysDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showRequestSyncDialog) {
+        RequestCompanionSyncDialog(
+            subjectId = prefs.localSubjectId,
+            staleCompanions = state.companionSyncState.staleCompanions,
+            thresholdDays = prefs.companionSyncReminderDays,
+            onDismiss = { showRequestSyncDialog = false },
         )
     }
 }

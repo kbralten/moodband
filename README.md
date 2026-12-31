@@ -40,6 +40,7 @@ Compare **self-ratings** with an external perspective from a trusted partner, sp
 - **One-time Seed Config pairing (`moodband://config`):** Share a Setup QR code or link from Primary **Settings** to pair a Standalone Observer device and seed recommended starting indicators (the Observer can customize them freely afterward).
 - **`.moodband` batch sync (primary sync method):** Export gzipped, versioned JSON `.moodband` files (*Since Last Export*, *Last 30 Days*, or *All Data*). Updated apps emit `v2` (supporting both Full Day and 3-Period entries) and remain backward compatible with older `v1` files (automatically mapped to `FULL_DAY`). Opening a `.moodband` file (or picking it in Primary **Settings**) shows an interactive **Import Preview** (New / Updated / Unchanged counts, `subjectId` mismatch confirmation, and unknown indicator notice) and merges idempotently by date, tracker ID, and observer ID without overwriting newer entries.
 - **Single-day QR / link quick override (`moodband://obs`):** Share any single day from Standalone Observer's **Log**, **History**, or **Sync** tab as a compact `v2` QR code or link (backward compatible with `v1` links) for immediate in-person scanning or link import on Primary.
+- **Companion Sync Reminder (`moodband://sync`):** Optionally remind the Primary user when any companion observer has no synced data in the last *N* days (default **21 days**, configurable `1–90` to stay inside the 30-day export window), with a shareable `moodband://sync` link that opens the companion app straight to its **Export & Sync** tab.
 - **Version-safe indicators:** If an imported entry contains an indicator from a newer version of Moodband, it is stored safely and surfaced with an in-app update notice—automatically resolving once updated.
 
 ### History Calendar
@@ -63,8 +64,8 @@ Compare **self-ratings** with an external perspective from a trusted partner, sp
 - Share directly via Android's share sheet.
 
 ### Reminders & Personalization
-- Optional **Daily Mood Check-in**, **Morning Sleep Check-in**, and **Standalone Observer** reminder notifications (automatically rescheduled after device restarts or time zone changes).
-- **Smart incomplete detection:** Both Primary and Standalone Observer reminders check whether the active day (respecting the Overnight Cutoff) is already complete before firing and **silently suppress** the notification if done. For **3-Period** days, choose between **Require Evening slot only** (default) or **Require all 3 slots**.
+- Optional **Daily Mood Check-in**, **Morning Sleep Check-in**, **Standalone Observer**, and **Companion Sync** reminder notifications (automatically rescheduled after device restarts or time zone changes).
+- **Smart incomplete detection:** Both Primary and Standalone Observer reminders check whether the active day (respecting the Overnight Cutoff) is already complete before firing and **silently suppress** the notification if done. For **3-Period** days, choose between **Require Evening slot only** (default) or **Require all 3 slots**. Companion Sync reminders only fire when a companion is overdue (with a 72-hour notification cooldown and 7-day in-app snooze).
 - Optional **Material You** dynamic color theming that adapts to your wallpaper.
 - Unsaved-changes prompts help prevent losing edits when switching dates or leaving a screen.
 
@@ -80,7 +81,7 @@ Compare **self-ratings** with an external perspective from a trusted partner, sp
 6. **Spot trends & share (Insights tab):** Filter by time range, inspect the timeline chart and stats, and tap **Export Report (PDF / CSV)** when you are ready for an appointment.
 7. **Add an observer (optional — Settings → Observer & Companion Mode):**
    - *Single device:* Enable **Include Observer Check-in**, optionally set a display label and observable indicators, then tap **Hand Off to Observer** on any daily check-in.
-   - *Two devices:* Tap **Share Observer Setup (QR / Link)** on Primary and scan/paste it in **Standalone Observer Mode** on the observer's phone. Sync batches anytime with `.moodband` files or share a single day via QR/link.
+   - *Two devices:* Tap **Share Observer Setup (QR / Link)** on Primary and scan/paste it in **Standalone Observer Mode** on the observer's phone. Sync batches anytime with `.moodband` files or share a single day via QR/link. Optionally turn on **Companion Sync Reminder** (default 21 days) to send a `moodband://sync` link when it's time to request an updated export.
 
 ---
 
@@ -88,7 +89,7 @@ Compare **self-ratings** with an external perspective from a trusted partner, sp
 
 - **100% on-device storage:** All logs, medications, and notes are stored locally in a SQLite database on your phone.
 - **No accounts or cloud tracking:** Moodband has no cloud accounts, analytics trackers, or external uploads.
-- **Serverless observer sharing:** Observer setup codes (`moodband://config`), single-day overrides (`moodband://obs`), and `.moodband` batch files are exchanged directly between devices via QR code or Android's share sheet—never through a Moodband server.
+- **Serverless observer sharing:** Observer setup codes (`moodband://config`), single-day overrides (`moodband://obs`), sync requests (`moodband://sync`), and `.moodband` batch files are exchanged directly between devices via QR code or Android's share sheet—never through a Moodband server.
 - **On-device Health Connect access:** When enabled, sleep data is read strictly on-device to display alongside your mood ratings.
 - **Android Auto Backup:** Configured to work with Android Auto Backup and device-to-device transfer so your history moves with you when changing phones.
 

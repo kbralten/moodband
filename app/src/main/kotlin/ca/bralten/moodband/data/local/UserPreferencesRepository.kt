@@ -54,6 +54,11 @@ class UserPreferencesRepository(private val context: Context) {
         val OBSERVER_REMINDER_ENABLED = booleanPreferencesKey("observer_reminder_enabled")
         val OBSERVER_REMINDER_TIME_MINUTES = intPreferencesKey("observer_reminder_time_minutes")
         val LAST_EXPORTED_AT_EPOCH_MILLIS = longPreferencesKey("last_exported_at_epoch_millis")
+        val COMPANION_SYNC_REMINDER_ENABLED = booleanPreferencesKey("companion_sync_reminder_enabled")
+        val COMPANION_SYNC_REMINDER_DAYS = intPreferencesKey("companion_sync_reminder_days")
+        val COMPANION_SYNC_REMINDER_ENABLED_AT = longPreferencesKey("companion_sync_reminder_enabled_at_epoch_millis")
+        val LAST_COMPANION_SYNC_NOTIFIED_AT = longPreferencesKey("last_companion_sync_notified_at_epoch_millis")
+        val COMPANION_SYNC_BANNER_SNOOZED_UNTIL = longPreferencesKey("companion_sync_banner_snoozed_until_epoch_millis")
         val DEFAULT_MOOD_LOGGING_MODE = stringPreferencesKey("default_mood_logging_mode")
         val THREE_PERIOD_REMINDER_MODE = stringPreferencesKey("three_period_reminder_mode")
         val PASS_THE_PHONE_DEFAULT_MOOD_MODE = stringPreferencesKey("pass_the_phone_default_mood_mode")
@@ -126,6 +131,11 @@ class UserPreferencesRepository(private val context: Context) {
             observerReminderEnabled = prefs[Keys.OBSERVER_REMINDER_ENABLED] ?: false,
             observerReminderTimeMinutes = (prefs[Keys.OBSERVER_REMINDER_TIME_MINUTES] ?: 20 * 60).coerceIn(0, 23 * 60 + 59),
             lastExportedAtEpochMillis = prefs[Keys.LAST_EXPORTED_AT_EPOCH_MILLIS] ?: 0L,
+            companionSyncReminderEnabled = prefs[Keys.COMPANION_SYNC_REMINDER_ENABLED] ?: false,
+            companionSyncReminderDays = (prefs[Keys.COMPANION_SYNC_REMINDER_DAYS] ?: 21).coerceIn(1, 90),
+            companionSyncReminderEnabledAtEpochMillis = prefs[Keys.COMPANION_SYNC_REMINDER_ENABLED_AT] ?: 0L,
+            lastCompanionSyncNotifiedAtEpochMillis = prefs[Keys.LAST_COMPANION_SYNC_NOTIFIED_AT] ?: 0L,
+            companionSyncBannerSnoozedUntilEpochMillis = prefs[Keys.COMPANION_SYNC_BANNER_SNOOZED_UNTIL] ?: 0L,
             defaultMoodLoggingMode = defaultMoodMode,
             threePeriodReminderMode = threePeriodReminderMode,
             passThePhoneDefaultMoodMode = passThePhoneDefaultMoodMode,
@@ -332,6 +342,35 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setLastExportedAtEpochMillis(epochMillis: Long) {
         context.moodbandDataStore.edit { it[Keys.LAST_EXPORTED_AT_EPOCH_MILLIS] = epochMillis }
+    }
+
+    suspend fun setCompanionSyncReminderEnabled(enabled: Boolean, nowEpochMillis: Long) {
+        context.moodbandDataStore.edit { prefs ->
+            prefs[Keys.COMPANION_SYNC_REMINDER_ENABLED] = enabled
+            if (enabled) {
+                if ((prefs[Keys.COMPANION_SYNC_REMINDER_ENABLED_AT] ?: 0L) <= 0L) {
+                    prefs[Keys.COMPANION_SYNC_REMINDER_ENABLED_AT] = nowEpochMillis
+                }
+                val snoozedUntil = prefs[Keys.COMPANION_SYNC_BANNER_SNOOZED_UNTIL] ?: 0L
+                if (snoozedUntil > 0L && snoozedUntil <= nowEpochMillis) {
+                    prefs.remove(Keys.COMPANION_SYNC_BANNER_SNOOZED_UNTIL)
+                }
+            }
+        }
+    }
+
+    suspend fun setCompanionSyncReminderDays(days: Int) {
+        context.moodbandDataStore.edit {
+            it[Keys.COMPANION_SYNC_REMINDER_DAYS] = days.coerceIn(1, 90)
+        }
+    }
+
+    suspend fun setLastCompanionSyncNotifiedAtEpochMillis(epochMillis: Long) {
+        context.moodbandDataStore.edit { it[Keys.LAST_COMPANION_SYNC_NOTIFIED_AT] = epochMillis }
+    }
+
+    suspend fun setCompanionSyncBannerSnoozedUntilEpochMillis(epochMillis: Long) {
+        context.moodbandDataStore.edit { it[Keys.COMPANION_SYNC_BANNER_SNOOZED_UNTIL] = epochMillis }
     }
 
     suspend fun setDefaultMoodLoggingMode(mode: MoodLoggingMode) {

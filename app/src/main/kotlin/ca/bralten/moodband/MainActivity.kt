@@ -49,6 +49,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import ca.bralten.moodband.data.exchange.CompanionSyncReminderEvaluator
+import ca.bralten.moodband.data.exchange.CompanionSyncReminderState
 import ca.bralten.moodband.data.exchange.MoodbandDecodeResult
 import ca.bralten.moodband.data.exchange.MoodbandFileCodec
 import ca.bralten.moodband.data.exchange.ObserverImportPreview
@@ -57,12 +59,16 @@ import ca.bralten.moodband.data.exchange.SeedConfigParseResult
 import ca.bralten.moodband.data.exchange.SeedConfigPayload
 import ca.bralten.moodband.data.exchange.SingleDayObsCodec
 import ca.bralten.moodband.data.exchange.SingleDayObsParseResult
+import ca.bralten.moodband.data.exchange.SyncRequestCodec
+import ca.bralten.moodband.data.exchange.SyncRequestParseResult
+import ca.bralten.moodband.data.exchange.SyncRequestPayload
 import ca.bralten.moodband.domain.model.AppModality
 import ca.bralten.moodband.domain.model.UserPreferences
 import ca.bralten.moodband.notifications.ReminderConstants
 import ca.bralten.moodband.ui.analytics.InsightsScreen
 import ca.bralten.moodband.ui.analytics.InsightsViewModel
 import ca.bralten.moodband.ui.exchange.ImportPreviewDialog
+import ca.bralten.moodband.ui.exchange.RequestCompanionSyncDialog
 import ca.bralten.moodband.ui.export.PdfExportScreen
 import ca.bralten.moodband.ui.export.PdfExportViewModel
 import ca.bralten.moodband.ui.history.HistoryScreen
@@ -124,6 +130,7 @@ class MainActivity : ComponentActivity() {
     private val deepLinkTarget = mutableStateOf<String?>(null)
     private val pendingSeedConfigUri = mutableStateOf<String?>(null)
     private val pendingSingleDayObsUri = mutableStateOf<String?>(null)
+    private val pendingSyncRequestUri = mutableStateOf<String?>(null)
     private val pendingImportFileUri = mutableStateOf<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -143,6 +150,10 @@ class MainActivity : ComponentActivity() {
             var isCommittingImport by remember { mutableStateOf(false) }
             var pendingImportSwitchToPrimary by remember { mutableStateOf<Uri?>(null) }
             var pendingSingleDaySwitchToPrimary by remember { mutableStateOf<String?>(null) }
+            var activeSyncRequestForStandalone by remember { mutableStateOf<SyncRequestPayload?>(null) }
+            var mismatchSyncRequestForStandalone by remember { mutableStateOf<SyncRequestPayload?>(null) }
+            var syncRequestSwitchToObserver by remember { mutableStateOf<SyncRequestPayload?>(null) }
+            var notificationSyncDialogState by remember { mutableStateOf<CompanionSyncReminderState?>(null) }
 
             fun toast(message: String) {
                 Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
@@ -253,13 +264,46 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            fun handleSyncRequestUri(rawUri: String, currentPrefs: UserPreferences) {
+                when (val parsed = SyncRequestCodec.parse(rawUri)) {
+                    is SyncRequestParseResult.Error -> {
+                        errorDialogMessage = parsed.message
+                    }
+                    is SyncRequestParseResult.Success -> {
+                        val payload = parsed.payload
+                        when {
+                            currentPrefs.appModality == AppModality.STANDALONE_OBSERVER &&
+                                !currentPrefs.isStandalonePaired -> {
+                                errorDialogMessage = getString(R.string.sync_request_pairing_required)
+                            }
+                            currentPrefs.appModality == AppModality.STANDALONE_OBSERVER &&
+                                currentPrefs.pairedSubjectId != payload.subjectId -> {
+                                mismatchSyncRequestForStandalone = payload
+                            }
+                            currentPrefs.appModality == AppModality.STANDALONE_OBSERVER -> {
+                                activeSyncRequestForStandalone = payload
+                            }
+                            currentPrefs.isStandalonePaired -> {
+                                syncRequestSwitchToObserver = payload
+                            }
+                            else -> {
+                                errorDialogMessage = getString(R.string.sync_request_companion_only_info)
+                            }
+                        }
+                    }
+                }
+            }
+
             fun handleMoodbandUri(rawUri: String, currentPrefs: UserPreferences) {
                 val parsed = runCatching { java.net.URI(rawUri.trim()) }.getOrNull()
-                if (parsed != null &&
-                    SingleDayObsCodec.SCHEME.equals(parsed.scheme, ignoreCase = true) &&
-                    SingleDayObsCodec.HOST_OBS.equals(parsed.host, ignoreCase = true)
-                ) {
-                    handleSingleDayObsUri(rawUri, currentPrefs)
+                if (parsed != null && SingleDayObsCodec.SCHEME.equals(parsed.scheme, ignoreCase = true)) {
+                    when {
+                        SingleDayObsCodec.HOST_OBS.equals(parsed.host, ignoreCase = true) ->
+                            handleSingleDayObsUri(rawUri, currentPrefs)
+                        SyncRequestCodec.HOST_SYNC.equals(parsed.host, ignoreCase = true) ->
+                            handleSyncRequestUri(rawUri, currentPrefs)
+                        else -> handleSeedConfigUri(rawUri, currentPrefs)
+                    }
                 } else {
                     handleSeedConfigUri(rawUri, currentPrefs)
                 }
@@ -278,6 +322,34 @@ class MainActivity : ComponentActivity() {
                 val uri = pendingSingleDayObsUri.value ?: return@LaunchedEffect
                 pendingSingleDayObsUri.value = null
                 handleSingleDayObsUri(uri, loadedPrefs)
+            }
+
+            LaunchedEffect(prefs != null, pendingSyncRequestUri.value) {
+                val loadedPrefs = prefs ?: return@LaunchedEffect
+                val uri = pendingSyncRequestUri.value ?: return@LaunchedEffect
+                pendingSyncRequestUri.value = null
+                handleSyncRequestUri(uri, loadedPrefs)
+            }
+
+            LaunchedEffect(prefs != null, deepLinkTarget.value) {
+                val loadedPrefs = prefs ?: return@LaunchedEffect
+                if (deepLinkTarget.value == ReminderConstants.TARGET_SYNC_REQUEST &&
+                    loadedPrefs.appModality == AppModality.PRIMARY
+                ) {
+                    deepLinkTarget.value = null
+                    val statuses = if (loadedPrefs.localSubjectId.isNotBlank()) {
+                        container.observerLogRepository.getCompanionSyncStatuses(loadedPrefs.localSubjectId)
+                    } else {
+                        emptyList()
+                    }
+                    notificationSyncDialogState = CompanionSyncReminderEvaluator.evaluate(
+                        statuses = statuses,
+                        thresholdDays = loadedPrefs.companionSyncReminderDays,
+                        today = LocalDate.now(container.clock),
+                        reminderEnabledAtEpochMillis = loadedPrefs.companionSyncReminderEnabledAtEpochMillis,
+                        nowEpochMillis = container.clock.millis(),
+                    )
+                }
             }
 
             LaunchedEffect(prefs != null, pendingImportFileUri.value) {
@@ -330,7 +402,9 @@ class MainActivity : ComponentActivity() {
                                 container = container,
                                 deepLinkTarget = deepLinkTarget.value,
                                 onConsumeDeepLink = { deepLinkTarget.value = null },
-                                onSeedConfigUri = { raw -> handleSeedConfigUri(raw, currentPrefs) },
+                                onSeedConfigUri = { raw -> handleMoodbandUri(raw, currentPrefs) },
+                                pendingSyncRequest = activeSyncRequestForStandalone,
+                                onConsumeSyncRequest = { activeSyncRequestForStandalone = null },
                             )
                         }
                         else -> {
@@ -516,6 +590,74 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    mismatchSyncRequestForStandalone?.let { payload ->
+                        AlertDialog(
+                            onDismissRequest = { mismatchSyncRequestForStandalone = null },
+                            title = { Text(stringResource(R.string.sync_request_mismatch_title)) },
+                            text = { Text(stringResource(R.string.sync_request_mismatch_body)) },
+                            confirmButton = {
+                                Button(onClick = {
+                                    mismatchSyncRequestForStandalone = null
+                                    activeSyncRequestForStandalone = payload
+                                }) {
+                                    Text(stringResource(R.string.sync_request_open_sync_anyway))
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { mismatchSyncRequestForStandalone = null }) {
+                                    Text(stringResource(R.string.action_cancel))
+                                }
+                            },
+                        )
+                    }
+
+                    syncRequestSwitchToObserver?.let { payload ->
+                        AlertDialog(
+                            onDismissRequest = { syncRequestSwitchToObserver = null },
+                            title = { Text(stringResource(R.string.sync_request_wrong_mode_title)) },
+                            text = { Text(stringResource(R.string.sync_request_wrong_mode_body)) },
+                            confirmButton = {
+                                Button(onClick = {
+                                    syncRequestSwitchToObserver = null
+                                    scope.launch {
+                                        container.preferencesRepository.setAppModality(
+                                            modality = AppModality.STANDALONE_OBSERVER,
+                                            markChoiceCompleted = true,
+                                        )
+                                        container.reminderScheduler.syncSchedules(
+                                            container.preferencesRepository.getCurrent(),
+                                        )
+                                        activeSyncRequestForStandalone = payload
+                                    }
+                                }) {
+                                    Text(stringResource(R.string.action_switch))
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { syncRequestSwitchToObserver = null }) {
+                                    Text(stringResource(R.string.action_cancel))
+                                }
+                            },
+                        )
+                    }
+
+                    notificationSyncDialogState?.let { syncState ->
+                        RequestCompanionSyncDialog(
+                            subjectId = currentPrefs.localSubjectId,
+                            staleCompanions = syncState.staleCompanions,
+                            thresholdDays = syncState.thresholdDays,
+                            onDismiss = { notificationSyncDialogState = null },
+                            onSnooze = {
+                                scope.launch {
+                                    val snoozeUntil = container.clock.millis() +
+                                        CompanionSyncReminderEvaluator.SNOOZE_DAYS * 86_400_000L
+                                    container.preferencesRepository
+                                        .setCompanionSyncBannerSnoozedUntilEpochMillis(snoozeUntil)
+                                }
+                            },
+                        )
+                    }
+
                     errorDialogMessage?.let { msg ->
                         AlertDialog(
                             onDismissRequest = { errorDialogMessage = null },
@@ -556,6 +698,10 @@ class MainActivity : ComponentActivity() {
                     SingleDayObsCodec.HOST_OBS.equals(data.host, ignoreCase = true)
                 ) {
                     pendingSingleDayObsUri.value = data.toString()
+                } else if (SyncRequestCodec.SCHEME.equals(data.scheme, ignoreCase = true) &&
+                    SyncRequestCodec.HOST_SYNC.equals(data.host, ignoreCase = true)
+                ) {
+                    pendingSyncRequestUri.value = data.toString()
                 } else {
                     pendingImportFileUri.value = data
                 }
@@ -696,6 +842,8 @@ private fun MoodbandRoot(
                         healthConnectRepository = container.healthConnectRepository,
                         healthConnectSleepDebugExporter = container.healthConnectSleepDebugExporter,
                         reminderScheduler = container.reminderScheduler,
+                        observerLogRepository = container.observerLogRepository,
+                        clock = container.clock,
                     ),
                 )
                 SettingsScreen(

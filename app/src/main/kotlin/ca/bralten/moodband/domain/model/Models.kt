@@ -179,6 +179,16 @@ data class ObserverBatchImportCommitResult(
   val skippedCount: Int = 0,
 )
 
+data class CompanionSyncStatus(
+  val observerId: String,
+  val displayLabel: String,
+  val latestLogDate: LocalDate?,
+  val latestUpdatedAtEpochMillis: Long?,
+) {
+  val resolvedLabel: String
+    get() = displayLabel.trim().ifBlank { "Observer" }
+}
+
 data class MedicationMaster(
   val id: Long = 0L,
   val name: String,
@@ -304,6 +314,11 @@ data class UserPreferences(
   val observerReminderEnabled: Boolean = false,
   val observerReminderTimeMinutes: Int = 20 * 60,
   val lastExportedAtEpochMillis: Long = 0L,
+  val companionSyncReminderEnabled: Boolean = false,
+  val companionSyncReminderDays: Int = 21,
+  val companionSyncReminderEnabledAtEpochMillis: Long = 0L,
+  val lastCompanionSyncNotifiedAtEpochMillis: Long = 0L,
+  val companionSyncBannerSnoozedUntilEpochMillis: Long = 0L,
   val defaultMoodLoggingMode: MoodLoggingMode = MoodLoggingMode.FULL_DAY,
   val threePeriodReminderMode: ThreePeriodReminderMode = ThreePeriodReminderMode.EVENING_ONLY,
   val passThePhoneDefaultMoodMode: MoodLoggingMode = MoodLoggingMode.FULL_DAY,

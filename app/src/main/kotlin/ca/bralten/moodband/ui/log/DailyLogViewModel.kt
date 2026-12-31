@@ -8,6 +8,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
+import ca.bralten.moodband.data.exchange.CompanionSyncReminderEvaluator
+import ca.bralten.moodband.data.exchange.CompanionSyncReminderState
 import ca.bralten.moodband.data.health.HealthConnectAvailability
 import ca.bralten.moodband.data.health.HealthConnectSleepRepository
 import ca.bralten.moodband.data.health.SleepFetchResult
@@ -85,6 +87,7 @@ data class DailyLogUiState(
     val sleepSyncVersion: Int = 0,
     val observerEntry: ObserverLog? = null,
     val hasAnyUnknownObserverIndicators: Boolean = false,
+    val staleCompanionReminder: CompanionSyncReminderState? = null,
 ) {
     val isScheduledMedsDeferred: Boolean
         get() = moodMode == MoodLoggingMode.THREE_PERIOD &&
@@ -243,6 +246,39 @@ class DailyLogViewModel(
                     .collect { hasUnknown ->
                         _uiState.update { it.copy(hasAnyUnknownObserverIndicators = hasUnknown) }
                     }
+            }
+
+            viewModelScope.launch {
+                combine(
+                    preferencesRepository.preferences
+                        .map { it.localSubjectId }
+                        .distinctUntilChanged()
+                        .flatMapLatest { subjectId ->
+                            if (subjectId.isBlank()) {
+                                flowOf(emptyList())
+                            } else {
+                                observerLogRepository.observeCompanionSyncStatuses(subjectId)
+                            }
+                        },
+                    preferencesRepository.preferences,
+                ) { statuses, prefs ->
+                    val nowMillis = clock.millis()
+                    if (prefs.companionSyncReminderEnabled &&
+                        nowMillis >= prefs.companionSyncBannerSnoozedUntilEpochMillis
+                    ) {
+                        CompanionSyncReminderEvaluator.evaluate(
+                            statuses = statuses,
+                            thresholdDays = prefs.companionSyncReminderDays,
+                            today = LocalDate.now(clock),
+                            reminderEnabledAtEpochMillis = prefs.companionSyncReminderEnabledAtEpochMillis,
+                            nowEpochMillis = nowMillis,
+                        ).takeIf { it.hasStaleCompanions }
+                    } else {
+                        null
+                    }
+                }.collect { stale ->
+                    _uiState.update { it.copy(staleCompanionReminder = stale) }
+                }
             }
         }
     }
@@ -779,6 +815,13 @@ class DailyLogViewModel(
                 observerId = entry.observerId,
             )
             _events.tryEmit("Observer rating deleted for ${entry.date}")
+        }
+    }
+
+    fun snoozeCompanionSyncReminder() {
+        viewModelScope.launch {
+            val snoozeUntil = clock.millis() + CompanionSyncReminderEvaluator.SNOOZE_DAYS * 86_400_000L
+            preferencesRepository.setCompanionSyncBannerSnoozedUntilEpochMillis(snoozeUntil)
         }
     }
 

@@ -750,6 +750,81 @@ class MoodbandDatabaseTest {
     }
 
     @Test
+    fun companionSyncStatusesExcludePassThePhoneAndReturnLatestLogDate() = runBlocking {
+        val obsRepo = ObserverLogRepository(db.observerLogDao(), fixedClock)
+        val subjectId = "subj-primary"
+        val otherSubjectId = "subj-other"
+
+        // Pass-the-Phone profile should be excluded from companion sync statuses
+        obsRepo.saveObserverLog(
+            ObserverLog(
+                date = LocalDate.of(2026, 12, 30),
+                subjectId = subjectId,
+                observerId = "obs-pass",
+                observerLabel = "Couch",
+                baselineMood = 50,
+                transientHigh = null,
+                transientLow = null,
+            ),
+            isLocalPassThePhone = true,
+        )
+
+        // Companion A has multiple entries; should return MAX(logDate)
+        obsRepo.importObserverBatch(
+            targetSubjectId = subjectId,
+            observerId = "obs-a",
+            observerLabel = "Alex",
+            incomingLogs = listOf(
+                ObserverLog(
+                    date = LocalDate.of(2026, 12, 1),
+                    subjectId = subjectId,
+                    observerId = "obs-a",
+                    observerLabel = "Alex",
+                    baselineMood = 55,
+                    transientHigh = null,
+                    transientLow = null,
+                    createdAtEpochMillis = 1_000L,
+                    updatedAtEpochMillis = 1_000L,
+                ),
+                ObserverLog(
+                    date = LocalDate.of(2026, 12, 10),
+                    subjectId = subjectId,
+                    observerId = "obs-a",
+                    observerLabel = "Alex",
+                    baselineMood = 60,
+                    transientHigh = null,
+                    transientLow = null,
+                    createdAtEpochMillis = 2_000L,
+                    updatedAtEpochMillis = 2_000L,
+                ),
+            ),
+        )
+
+        // Companion B only has entries for a different subjectId -> latestLogDate for subjectId is null
+        obsRepo.saveObserverLog(
+            ObserverLog(
+                date = LocalDate.of(2026, 12, 28),
+                subjectId = otherSubjectId,
+                observerId = "obs-b",
+                observerLabel = "Sam",
+                baselineMood = 62,
+                transientHigh = null,
+                transientLow = null,
+            ),
+            isLocalPassThePhone = false,
+        )
+
+        val statuses = obsRepo.getCompanionSyncStatuses(subjectId)
+        assertEquals(2, statuses.size)
+        assertEquals("obs-a", statuses[0].observerId)
+        assertEquals("Alex", statuses[0].displayLabel)
+        assertEquals(LocalDate.of(2026, 12, 10), statuses[0].latestLogDate)
+        assertEquals("obs-b", statuses[1].observerId)
+        assertEquals("Sam", statuses[1].displayLabel)
+        assertNull(statuses[1].latestLogDate)
+    }
+
+    @Test
     fun migration4To5PreservesExistingDataAndEnforcesThreePeriodMutualExclusion() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "migration_4_5_test_${System.nanoTime()}.db"

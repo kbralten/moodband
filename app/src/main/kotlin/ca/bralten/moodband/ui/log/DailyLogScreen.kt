@@ -103,6 +103,8 @@ import ca.bralten.moodband.domain.mood.FieveDunnerScale
 import ca.bralten.moodband.domain.mood.MoodPeriodFormatting
 import ca.bralten.moodband.ui.common.formatDurationCompact
 import ca.bralten.moodband.ui.common.formatLocalTime
+import ca.bralten.moodband.ui.exchange.CompanionSyncReminderCard
+import ca.bralten.moodband.ui.exchange.RequestCompanionSyncDialog
 import ca.bralten.moodband.ui.theme.LocalChartPalette
 import ca.bralten.moodband.ui.theme.moodScoreColor
 import java.time.Instant
@@ -139,6 +141,7 @@ fun DailyLogScreen(
     var showAdditionalMedSheet by rememberSaveable { mutableStateOf(false) }
     var showSleepOverrideDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteObserverDialog by rememberSaveable { mutableStateOf(false) }
+    var showRequestSyncDialog by rememberSaveable { mutableStateOf(false) }
     var showSwitchToThreeDialog by rememberSaveable { mutableStateOf(false) }
     var showSwitchToFullDialog by rememberSaveable { mutableStateOf(false) }
 
@@ -414,6 +417,16 @@ fun DailyLogScreen(
                     )
                 }
             }
+
+            if (state.staleCompanionReminder != null) {
+                item(key = "companion_sync_reminder_card") {
+                    CompanionSyncReminderCard(
+                        reminderState = state.staleCompanionReminder!!,
+                        onRequestSync = { showRequestSyncDialog = true },
+                        onSnooze = { viewModel.snoozeCompanionSyncReminder() },
+                    )
+                }
+            }
         }
     }
 
@@ -647,6 +660,16 @@ fun DailyLogScreen(
         } else {
             showDeleteObserverDialog = false
         }
+    }
+
+    if (showRequestSyncDialog && state.staleCompanionReminder != null) {
+        RequestCompanionSyncDialog(
+            subjectId = state.preferences.localSubjectId,
+            staleCompanions = state.staleCompanionReminder!!.staleCompanions,
+            thresholdDays = state.staleCompanionReminder!!.thresholdDays,
+            onDismiss = { showRequestSyncDialog = false },
+            onSnooze = { viewModel.snoozeCompanionSyncReminder() },
+        )
     }
 
     editingMedLog?.let { log ->

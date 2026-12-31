@@ -30,6 +30,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +45,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import ca.bralten.moodband.R
+import ca.bralten.moodband.data.exchange.CompanionSyncReminderEvaluator
+import ca.bralten.moodband.data.exchange.CompanionSyncReminderState
 import ca.bralten.moodband.data.local.UserPreferencesRepository
 import ca.bralten.moodband.data.repository.MoodLogRepository
 import ca.bralten.moodband.data.repository.ObserverLogRepository
@@ -56,6 +61,8 @@ import ca.bralten.moodband.domain.model.OrthogonalIndicator
 import ca.bralten.moodband.domain.model.SleepTrackingMode
 import ca.bralten.moodband.ui.charts.MoodBandTimelineChart
 import ca.bralten.moodband.ui.common.formatDurationCompact
+import ca.bralten.moodband.ui.exchange.CompanionSyncReminderCard
+import ca.bralten.moodband.ui.exchange.RequestCompanionSyncDialog
 import ca.bralten.moodband.ui.theme.LocalChartPalette
 import java.time.Clock
 import java.time.LocalDate
@@ -84,6 +91,8 @@ data class InsightsUiState(
     val showObserverOverlay: Boolean = true,
     val divergenceSummary: ObserverDivergenceSummary = ObserverDivergenceSummary(),
     val hasUnknownObserverIndicators: Boolean = false,
+    val localSubjectId: String = "",
+    val staleCompanionReminder: CompanionSyncReminderState? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -106,12 +115,24 @@ class InsightsViewModel(
             }
         }
 
+    private val companionStatusesFlow = preferencesRepository.preferences
+        .map { it.localSubjectId }
+        .distinctUntilChanged()
+        .flatMapLatest { subjectId ->
+            if (observerLogRepository == null || subjectId.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                observerLogRepository.observeCompanionSyncStatuses(subjectId)
+            }
+        }
+
     val uiState: StateFlow<InsightsUiState> = combine(
         selectedWindow,
         moodLogRepository.observeAllLogs(),
         observerLogsFlow,
+        companionStatusesFlow,
         preferencesRepository.preferences,
-    ) { window, allLogs, allObserverLogs, prefs ->
+    ) { window, allLogs, allObserverLogs, companionStatuses, prefs ->
         val today = LocalDate.now(clock)
         val filtered = if (window.daysBack == null) {
             allLogs
@@ -144,6 +165,20 @@ class InsightsViewModel(
             observerEnabledIndicators = prefs.passThePhoneIndicators,
         )
         val hasUnknown = filteredObserver.any { it.hasUnknownIndicators }
+        val nowMillis = clock.millis()
+        val staleReminder = if (prefs.companionSyncReminderEnabled &&
+            nowMillis >= prefs.companionSyncBannerSnoozedUntilEpochMillis
+        ) {
+            CompanionSyncReminderEvaluator.evaluate(
+                statuses = companionStatuses,
+                thresholdDays = prefs.companionSyncReminderDays,
+                today = today,
+                reminderEnabledAtEpochMillis = prefs.companionSyncReminderEnabledAtEpochMillis,
+                nowEpochMillis = nowMillis,
+            ).takeIf { it.hasStaleCompanions }
+        } else {
+            null
+        }
         InsightsUiState(
             selectedWindow = window,
             showSleep = prefs.sleepTrackingMode != SleepTrackingMode.DISABLED,
@@ -158,6 +193,8 @@ class InsightsViewModel(
             showObserverOverlay = prefs.showObserverOverlayOnCharts,
             divergenceSummary = divergence,
             hasUnknownObserverIndicators = hasUnknown,
+            localSubjectId = prefs.localSubjectId,
+            staleCompanionReminder = staleReminder,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InsightsUiState())
 
@@ -168,6 +205,13 @@ class InsightsViewModel(
     fun setShowObserverOverlay(show: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setShowObserverOverlayOnCharts(show)
+        }
+    }
+
+    fun snoozeCompanionSyncReminder() {
+        viewModelScope.launch {
+            val snoozeUntil = clock.millis() + CompanionSyncReminderEvaluator.SNOOZE_DAYS * 86_400_000L
+            preferencesRepository.setCompanionSyncBannerSnoozedUntilEpochMillis(snoozeUntil)
         }
     }
 
@@ -199,6 +243,7 @@ fun InsightsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val summary = state.summary
     val locale = Locale.getDefault()
+    var showRequestSyncDialog by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -224,6 +269,16 @@ fun InsightsScreen(
                         label = { Text(stringResource(R.string.insights_show_observer_chip)) },
                     )
                 }
+            }
+        }
+
+        if (state.staleCompanionReminder != null) {
+            item(key = "companion_sync_reminder_banner") {
+                CompanionSyncReminderCard(
+                    reminderState = state.staleCompanionReminder!!,
+                    onRequestSync = { showRequestSyncDialog = true },
+                    onSnooze = { viewModel.snoozeCompanionSyncReminder() },
+                )
             }
         }
 
@@ -363,6 +418,16 @@ fun InsightsScreen(
                 Text(stringResource(R.string.insights_export_pdf_cta))
             }
         }
+    }
+
+    if (showRequestSyncDialog && state.staleCompanionReminder != null) {
+        RequestCompanionSyncDialog(
+            subjectId = state.localSubjectId,
+            staleCompanions = state.staleCompanionReminder!!.staleCompanions,
+            thresholdDays = state.staleCompanionReminder!!.thresholdDays,
+            onDismiss = { showRequestSyncDialog = false },
+            onSnooze = { viewModel.snoozeCompanionSyncReminder() },
+        )
     }
 }
 

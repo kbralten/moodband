@@ -34,6 +34,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import ca.bralten.moodband.AppContainer
 import ca.bralten.moodband.R
+import ca.bralten.moodband.data.exchange.SyncRequestPayload
 import ca.bralten.moodband.notifications.ReminderConstants
 import ca.bralten.moodband.ui.settings.IndicatorSettingsTarget
 import ca.bralten.moodband.ui.settings.OrthogonalIndicatorsSettingsScreen
@@ -66,6 +67,8 @@ fun StandaloneObserverRoot(
     deepLinkTarget: String?,
     onConsumeDeepLink: () -> Unit,
     onSeedConfigUri: (String) -> Unit,
+    pendingSyncRequest: SyncRequestPayload? = null,
+    onConsumeSyncRequest: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -80,6 +83,7 @@ fun StandaloneObserverRoot(
     )
     val logState by logViewModel.uiState.collectAsStateWithLifecycle()
     var pendingTabNavigation by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeSyncPromptDays by rememberSaveable { mutableStateOf<Int?>(null) }
 
     fun navigateToRoute(route: String) {
         navController.navigate(route) {
@@ -98,6 +102,18 @@ fun StandaloneObserverRoot(
             onConsumeDeepLink()
         } else if (deepLinkTarget != null) {
             onConsumeDeepLink()
+        }
+    }
+
+    LaunchedEffect(pendingSyncRequest) {
+        if (pendingSyncRequest != null) {
+            activeSyncPromptDays = pendingSyncRequest.requestedWindowDays ?: 21
+            if (currentRoute == ObserverRoutes.LOG && logState.isDirty) {
+                pendingTabNavigation = ObserverRoutes.SYNC
+            } else {
+                navigateToRoute(ObserverRoutes.SYNC)
+            }
+            onConsumeSyncRequest()
         }
     }
 
@@ -165,7 +181,11 @@ fun StandaloneObserverRoot(
                         clock = container.clock,
                     ),
                 )
-                StandaloneObserverSyncScreen(viewModel = syncVm)
+                StandaloneObserverSyncScreen(
+                    viewModel = syncVm,
+                    syncRequestPromptDays = activeSyncPromptDays,
+                    onDismissSyncRequestPrompt = { activeSyncPromptDays = null },
+                )
             }
             composable(ObserverRoutes.SETTINGS) {
                 val settingsVm: StandaloneObserverSettingsViewModel = viewModel(

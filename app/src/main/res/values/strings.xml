@@ -441,4 +441,51 @@
     <string name="settings_observer_default_mode_title">Observer Default Mood Mode</string>
     <string name="settings_observer_default_mode_full">Full Day</string>
     <string name="settings_observer_default_mode_three">3-Period</string>
+
+    <!-- Companion Sync Reminder & moodband://sync Deep Link -->
+    <string name="notif_channel_sync_name">Companion Sync Reminder</string>
+    <string name="notif_channel_sync_desc">Optional reminder to request a .moodband sync from a companion observer before their export window rolls over.</string>
+    <string name="notif_sync_request_title">Time to request an Observer sync</string>
+    <string name="notif_sync_request_body_generic">Tap to share a sync link with your companion observer.</string>
+    <string name="notif_sync_request_body_single">No data from %1$s in at least %2$d days. Tap to share a sync link.</string>
+    <string name="notif_sync_request_body_multi">%1$d companion observers have no data in at least %2$d days. Tap to request a sync.</string>
+    <string name="notif_sync_request_body_none_yet">No companion observer sync received in %1$d days. Tap to send a sync link.</string>
+
+    <string name="settings_sync_reminder_title">Companion Sync Reminder</string>
+    <string name="settings_sync_reminder_desc">Notify if any companion observer has no synced data in the last N days</string>
+    <string name="settings_sync_reminder_after_label">Remind after</string>
+    <string name="settings_sync_reminder_days_value">%1$d days</string>
+    <string name="settings_sync_reminder_dialog_title">Companion Sync Window</string>
+    <string name="settings_sync_reminder_dialog_body">Remind to request a sync if a companion has no entries in at least this many days (1–90). Default is 21 days to stay inside the 30-day export window.</string>
+    <string name="settings_sync_reminder_days_input_label">Days (1–90)</string>
+
+    <string name="settings_request_sync_link_title">Request Companion Sync Link</string>
+    <string name="settings_request_sync_link_desc">Share a link that opens the companion app straight to Export &amp; Sync</string>
+    <string name="settings_request_sync_link_overdue">%1$d companion(s) overdue (≥%2$d days) — tap to send link</string>
+
+    <string name="sync_request_dialog_title">Request Companion Sync</string>
+    <string name="sync_request_dialog_body">Share this link via Messages, Email, or any app. Opening it on the companion device goes directly to Export &amp; Sync.</string>
+    <string name="sync_request_none_yet_line">No companion sync received in at least %1$d days.</string>
+    <string name="sync_request_companion_never">%1$s: No synced entries yet</string>
+    <string name="sync_request_companion_last">%1$s: Last entry %2$s (%3$dd ago)</string>
+    <string name="sync_request_all_up_to_date">All synced companions have data within the last %1$d days.</string>
+    <string name="sync_request_copied">Sync request link copied</string>
+    <string name="sync_request_snooze_7d">Snooze 7d</string>
+
+    <string name="sync_banner_title">Companion Sync Reminder</string>
+    <string name="sync_banner_body_single">No synced data from %1$s in at least %2$d days. Request a sync to stay inside the 30-day export window.</string>
+    <string name="sync_banner_body_multi">%1$d companion observers have no data in at least %2$d days. Request a sync to stay inside the 30-day window.</string>
+    <string name="sync_banner_body_none_yet">No companion observer sync received in %1$d days. Send a sync link whenever you\'re ready.</string>
+    <string name="sync_banner_request_btn">Request Sync</string>
+
+    <string name="standalone_sync_requested_title">Sync Requested</string>
+    <string name="standalone_sync_requested_body">The Primary user requested an observer sync. Review the date range below and tap Export &amp; Share to send your .moodband file back.</string>
+
+    <string name="sync_request_pairing_required">Pair this companion app with the Primary tracker before responding to a sync request.</string>
+    <string name="sync_request_companion_only_info">This sync request link is meant to be opened on the Companion Observer device.</string>
+    <string name="sync_request_mismatch_title">Different Tracker ID</string>
+    <string name="sync_request_mismatch_body">This sync request is for a different tracker ID than the one currently paired on this device. Open Export &amp; Sync anyway?</string>
+    <string name="sync_request_open_sync_anyway">Open Sync</string>
+    <string name="sync_request_wrong_mode_title">Switch to Observer Mode?</string>
+    <string name="sync_request_wrong_mode_body">This is a sync request for a Companion Observer. Switch to Standalone Observer Mode to open Export &amp; Sync?</string>
 </resources>

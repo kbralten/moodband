@@ -1,5 +1,6 @@
 package ca.bralten.moodband.data.repository
 
+import ca.bralten.moodband.data.local.dao.CompanionSyncStatusTuple
 import ca.bralten.moodband.data.local.dao.DailyLogDao
 import ca.bralten.moodband.data.local.dao.MedicationMasterDao
 import ca.bralten.moodband.data.local.dao.ObserverLogDao
@@ -11,6 +12,7 @@ import ca.bralten.moodband.data.local.entity.MedicationMasterEntity
 import ca.bralten.moodband.data.local.entity.ObserverEntryEntity
 import ca.bralten.moodband.data.local.entity.ObserverIndicatorLogEntity
 import ca.bralten.moodband.data.local.entity.ObserverProfileEntity
+import ca.bralten.moodband.domain.model.CompanionSyncStatus
 import ca.bralten.moodband.domain.model.DailyLog
 import ca.bralten.moodband.domain.model.DailyMedicationLog
 import ca.bralten.moodband.domain.model.DoseType
@@ -640,6 +642,23 @@ class ObserverLogRepository(
             rows.any { OrthogonalIndicator.fromKey(it.indicatorId) == null }
         }
     }
+
+    fun observeCompanionSyncStatuses(subjectId: String): Flow<List<CompanionSyncStatus>> {
+        return dao.observeCompanionSyncStatuses(subjectId).map { tuples ->
+            tuples.map { it.toDomain() }
+        }
+    }
+
+    suspend fun getCompanionSyncStatuses(subjectId: String): List<CompanionSyncStatus> {
+        return dao.getCompanionSyncStatuses(subjectId).map { it.toDomain() }
+    }
+
+    private fun CompanionSyncStatusTuple.toDomain(): CompanionSyncStatus = CompanionSyncStatus(
+        observerId = observerId,
+        displayLabel = displayLabel,
+        latestLogDate = latestLogDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+        latestUpdatedAtEpochMillis = latestUpdatedAtEpochMillis,
+    )
 
     suspend fun saveObserverLog(
         log: ObserverLog,

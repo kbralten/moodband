@@ -16,14 +16,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -32,6 +35,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -148,6 +152,8 @@ class StandaloneObserverSyncViewModel(
 @Composable
 fun StandaloneObserverSyncScreen(
     viewModel: StandaloneObserverSyncViewModel,
+    syncRequestPromptDays: Int? = null,
+    onDismissSyncRequestPrompt: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -188,6 +194,16 @@ fun StandaloneObserverSyncScreen(
         ObserverExportRange.ALL_DATA -> allLogs
     }
 
+    LaunchedEffect(syncRequestPromptDays, sinceLastLogs.size, last30Logs.size, allLogs.size) {
+        if (syncRequestPromptDays != null) {
+            selectedRangeName = when {
+                sinceLastLogs.isNotEmpty() -> ObserverExportRange.SINCE_LAST_EXPORT.name
+                last30Logs.isNotEmpty() -> ObserverExportRange.LAST_30_DAYS.name
+                else -> ObserverExportRange.ALL_DATA.name
+            }
+        }
+    }
+
     Scaffold(
         modifier = modifier,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -208,6 +224,52 @@ fun StandaloneObserverSyncScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
+            }
+
+            if (syncRequestPromptDays != null) {
+                item(key = "sync_requested_banner") {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(14.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Sync,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.standalone_sync_requested_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Text(
+                                    text = stringResource(R.string.standalone_sync_requested_body),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                            IconButton(onClick = onDismissSyncRequestPrompt) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = stringResource(R.string.action_close),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             item(key = "range_card") {
@@ -261,6 +323,7 @@ fun StandaloneObserverSyncScreen(
                             isExporting = true
                             try {
                                 val exported = viewModel.exportLogs(chosenLogs)
+                                onDismissSyncRequestPrompt()
                                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "application/octet-stream"
                                     putExtra(Intent.EXTRA_STREAM, exported.contentUri)

@@ -214,6 +214,40 @@ interface ObserverLogDao {
     @Query("SELECT * FROM observer_profiles")
     fun observeProfiles(): Flow<List<ObserverProfileEntity>>
 
+    @Query(
+        """
+        SELECT
+            p.observerId AS observerId,
+            p.displayLabel AS displayLabel,
+            MAX(e.logDate) AS latestLogDate,
+            MAX(e.updatedAtEpochMillis) AS latestUpdatedAtEpochMillis
+        FROM observer_profiles p
+        LEFT JOIN observer_entries e
+            ON e.observerId = p.observerId AND e.subjectId = :subjectId
+        WHERE p.isLocalPassThePhone = 0
+        GROUP BY p.observerId
+        ORDER BY p.displayLabel COLLATE NOCASE ASC, p.observerId ASC
+        """,
+    )
+    fun observeCompanionSyncStatuses(subjectId: String): Flow<List<CompanionSyncStatusTuple>>
+
+    @Query(
+        """
+        SELECT
+            p.observerId AS observerId,
+            p.displayLabel AS displayLabel,
+            MAX(e.logDate) AS latestLogDate,
+            MAX(e.updatedAtEpochMillis) AS latestUpdatedAtEpochMillis
+        FROM observer_profiles p
+        LEFT JOIN observer_entries e
+            ON e.observerId = p.observerId AND e.subjectId = :subjectId
+        WHERE p.isLocalPassThePhone = 0
+        GROUP BY p.observerId
+        ORDER BY p.displayLabel COLLATE NOCASE ASC, p.observerId ASC
+        """,
+    )
+    suspend fun getCompanionSyncStatuses(subjectId: String): List<CompanionSyncStatusTuple>
+
     @Upsert
     suspend fun upsertEntry(entry: ObserverEntryEntity)
 
@@ -249,3 +283,10 @@ interface ObserverLogDao {
     @Query("DELETE FROM observer_entries WHERE logDate = :logDate AND subjectId = :subjectId AND observerId = :observerId")
     suspend fun deleteEntry(logDate: String, subjectId: String, observerId: String)
 }
+
+data class CompanionSyncStatusTuple(
+    val observerId: String,
+    val displayLabel: String,
+    val latestLogDate: String?,
+    val latestUpdatedAtEpochMillis: Long?,
+)
