@@ -708,6 +708,7 @@ class MainActivity : ComponentActivity() {
             }
             Intent.ACTION_SEND -> {
                 val streamUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
                 if (streamUri != null) {
                     pendingImportFileUri.value = streamUri
                 }

@@ -65,18 +65,23 @@
                     android:scheme="moodband"
                     android:host="sync" />
             </intent-filter>
-            <!-- .moodband file open via custom MIME type -->
+            <!-- .moodband file open via MIME type (handles opaque content:// URIs from Files & messaging apps) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
                 <data android:mimeType="application/vnd.moodband+json" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/gzip" />
+                <data android:mimeType="application/x-gzip" />
             </intent-filter>
-            <!-- .moodband file open via extension -->
+            <!-- .moodband file open via extension with any MIME type -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
                 <data android:host="*" />
@@ -84,6 +89,20 @@
                 <data android:pathPattern=".*\\.moodband" />
                 <data android:pathPattern=".*\\..*\\.moodband" />
                 <data android:pathPattern=".*\\..*\\..*\\.moodband" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.moodband" />
+            </intent-filter>
+            <!-- .moodband file open via extension without explicit MIME type -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:pathPattern=".*\\.moodband" />
+                <data android:pathPattern=".*\\..*\\.moodband" />
+                <data android:pathPattern=".*\\..*\\..*\\.moodband" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.moodband" />
             </intent-filter>
             <!-- Share Sheet intake for .moodband files -->
             <intent-filter>
@@ -92,6 +111,7 @@
                 <data android:mimeType="application/vnd.moodband+json" />
                 <data android:mimeType="application/octet-stream" />
                 <data android:mimeType="application/gzip" />
+                <data android:mimeType="application/x-gzip" />
                 <data android:mimeType="application/json" />
             </intent-filter>
         </activity>
